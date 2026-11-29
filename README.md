@@ -35,7 +35,7 @@ in the cloud. Get the results:
 1. Open this repo on GitHub → **Actions** tab → click the latest **Build RingX** run.
 2. Scroll to **Artifacts** at the bottom of the run page.
 3. Download:
-   - `RingX-setup-windows` — one-click installer (`RingX-Setup-0.2.0.exe`),
+   - `RingX-setup-windows` — one-click installer (`RingX-Setup-0.3.0.exe`),
      with an optional bundled vJoy driver install
    - `RingX-app-windows` — the built Flutter receiver (`ringx.exe` + runtime files)
    - `RingX-controller-android` — the phone controller APK (install it on any
@@ -82,7 +82,7 @@ python tool\make_icon.py          # generates windows\runner\resources\app_icon.
 flutter pub get
 flutter run -d windows           # dev
 flutter build windows --release  # ringx.exe under build\windows\x64\runner\Release
-iscc ..\installer\RingX.iss      # optional: RingX-Setup-0.2.0.exe in ..\dist
+iscc ..\installer\RingX.iss      # optional: RingX-Setup-0.3.0.exe in ..\dist
 ```
 
 Requires Flutter stable with the "Desktop development with C++" Visual Studio
@@ -119,13 +119,25 @@ plain Python 3. The app's Dart tests run with `cd app && flutter test`.
 
 - **Analog steering from keys** — press-and-hold ramps to full lock; release
   eases back to center; switching sides ramps through neutral like a real wheel.
-- **Native phone controller (APK)** — QR pairing, UDP "Find PC", rotating touch
-  wheel with auto-center, analog pedals, PRND gear selector with momentary
-  150 ms presses, paddle shifters, thumbsticks, round buttons, tilt steering
-  with re-center/invert.
-- **Drag-and-drop templates** — build layouts on the phone (pages, positions,
-  sizes, labels, button numbers), save/rename/duplicate/delete, send them to
-  the PC; three factory layouts included (Racing / Gamepad / Lite).
+- **Native phone controller (APK)** — QR pairing, UDP "Find PC", a
+  motorsport-style touch wheel (flat-bottom rim, twin spokes, hub badge,
+  direct-grab finger tracking, degree readout), analog pedals, PRND gear
+  selector with momentary 150 ms presses, carbon-look paddle shifters,
+  thumbsticks, d-pad, latching toggle switches, faders bound to throttle or
+  brake, and tilt steering with calibration.
+- **Professional layout editor (on the phone)** — drag, resize and rotate
+  every element with handles; snap-to-grid and center guides; duplicate,
+  delete, lock, hide, layer ordering, 6-way alignment, element reset;
+  full undo/redo; a property inspector (position, size, rotation, opacity,
+  label, button, per-kind behavior); pages (add / rename / delete) and
+  templates (create / rename / duplicate / delete / reset / export /
+  import via clipboard). Four factory layouts (Racing / Gamepad / Truck /
+  Lite) and safe schema migration — saved v1 layouts keep working.
+- **Calibration screen** — steering range (90–450°), sensitivity, deadzone,
+  center offset, response curve, auto-center strength, hold-on-release,
+  invert, haptic lock ticks, output smoothing; per-pedal sensitivity, travel
+  start and hold; tilt range/sensitivity/smoothing/invert. Every setting
+  applies to the live input pipeline and persists.
 - **Phone works with every edition** — same WebSocket protocol
   (`state` / `toggle` / `stat` / `hello` / template sync), same 0.5 s
   staleness rule; the browser page keeps working when the APK is not around.
