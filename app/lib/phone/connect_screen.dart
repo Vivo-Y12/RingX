@@ -8,6 +8,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import '../core/discovery.dart';
 import '../core/qr_payload.dart';
 import 'controller_screen.dart';
+import 'design.dart';
 import 'phone_app.dart';
 
 class ConnectScreen extends StatefulWidget {
@@ -106,7 +107,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                 const Text(
                     'On the PC: Dashboard → Phone Controller → big QR. '
                     'Point the camera at it.',
-                    style: TextStyle(color: Color(0xFF7A8089), fontSize: 12)),
+                    style: TextStyle(color: kMuted, fontSize: 12)),
                 const SizedBox(height: 10),
                 if (_scannerOn)
                   ClipRRect(
@@ -169,7 +170,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                 else
                   Row(
                     children: [
-                      const Icon(Icons.computer, size: 18, color: Color(0xFF46A758)),
+                      const Icon(Icons.computer, size: 18, color: kLedGreen),
                       const SizedBox(width: 8),
                       Expanded(
                           child: Text(_foundPc!,
@@ -264,7 +265,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
             child: Text(
               phoneSession.connecting
                   ? 'Connecting…'
-                  : 'RingX Controller 0.2.0 — free, offline, no account',
+                  : 'RingX Controller 0.3.0 — free, offline, no account',
               style: const TextStyle(color: Color(0xFF7A8089), fontSize: 11),
             ),
           ),
@@ -285,13 +286,15 @@ class _Header extends StatelessWidget {
       children: [
         const SizedBox(height: 8),
         Container(
-          width: 64,
-          height: 64,
+          width: 72,
+          height: 72,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            border: Border.all(color: cs.primary, width: 5),
+            color: kSurface,
+            border: Border.all(color: cs.primary, width: 4),
           ),
-          child: Icon(Icons.sports_esports, color: cs.primary, size: 30),
+          child: const Icon(Icons.sports_motorsports,
+              color: kAmber, size: 34),
         ),
         const SizedBox(height: 10),
         Text('Pair with your PC',
@@ -322,8 +325,12 @@ class _Card extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Card(
-      color: const Color(0xFF12151B),
+      color: kSurface,
       margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(kRadius),
+        side: const BorderSide(color: kLine),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(

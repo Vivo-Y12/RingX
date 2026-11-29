@@ -11,6 +11,17 @@ void main() {
         for (var i = 0; i < t.pages.length; i++) {
           expect(back.pages[i].name, t.pages[i].name);
           expect(back.pages[i].elements.length, t.pages[i].elements.length);
+          for (var j = 0; j < t.pages[i].elements.length; j++) {
+            final a = t.pages[i].elements[j], b = back.pages[i].elements[j];
+            expect(b.x, a.x);
+            expect(b.y, a.y);
+            expect(b.w, a.w);
+            expect(b.h, a.h);
+            expect(b.rot, a.rot);
+            expect(b.opacity, a.opacity);
+            expect(b.label, a.label);
+            expect(b.button, a.button);
+          }
         }
       }
     });
@@ -26,10 +37,15 @@ void main() {
                 'kind': 'nonsense', // -> button
                 'x': 99.0, // clamped
                 'y': -5.0, // clamped
-                'size': 0.01, // clamped to 0.12
+                'size': 0.01, // clamped to the floor
+                'w': 99.0, // clamped
+                'h': -1.0, // clamped
+                'rot': 5000.0, // clamped to 180
+                'op': 5.0, // clamped to 1.0
                 'label': 'L' * 50, // trimmed to 12
                 'button': 500, // clamped to 125
                 'stick': 'sideways', // -> left
+                'axis': 'wobble', // -> throttle
               },
               null, // skipped
               'string', // skipped
@@ -42,10 +58,14 @@ void main() {
       expect(e.kind, ElKind.button);
       expect(e.x, 0.98);
       expect(e.y, 0.02);
-      expect(e.size, 0.12);
+      expect(e.w, 1.4); // clamped to the ceiling
+      expect(e.h, 0.04); // clamped to the floor
+      expect(e.rot, 180);
+      expect(e.opacity, 1.0);
       expect(e.label.length, 12);
       expect(e.button, 125);
       expect(e.stickMap, 'left');
+      expect(e.axis, 'throttle');
     });
 
     test('tryParse rejects template-less payloads', () {
@@ -73,8 +93,97 @@ void main() {
       ];
       final t = Template.fromJson({'name': 'big', 'pages': pages});
       expect(t.pages.length, Template.maxPages);
-      expect(
-          t.pages.first.elements.length, TplPage.maxElements);
+      expect(t.pages.first.elements.length, TplPage.maxElements);
+    });
+  });
+
+  group('v1 -> v2 migration', () {
+    test('legacy size-only payloads expand through the v1 aspects', () {
+      // The old racing wheel element: size 0.52, kind wheel (aspect 1:1).
+      final t = Template.fromJson({
+        'name': 'Old',
+        'pages': [
+          {
+            'name': 'p',
+            'elements': [
+              {'kind': 'wheel', 'x': 0.3, 'y': 0.55, 'size': 0.52},
+              {'kind': 'pedalGas', 'x': 0.86, 'y': 0.38, 'size': 0.26},
+              {'kind': 'prnd', 'x': 0.3, 'y': 0.14, 'size': 0.42},
+            ],
+          },
+        ],
+      });
+      final els = t.pages.first.elements;
+      // wheel: 1.0 x 1.0 of size
+      expect(els[0].w, closeTo(0.52, 1e-9));
+      expect(els[0].h, closeTo(0.52, 1e-9));
+      // gas pedal: 0.75 x 1.15 of size (matches the old renderer)
+      expect(els[1].w, closeTo(0.26 * 0.75, 1e-9));
+      expect(els[1].h, closeTo(0.26 * 1.15, 1e-9));
+      // prnd: 2.6 x 0.85 of size
+      expect(els[2].w, closeTo(0.42 * 2.6, 1e-9));
+      expect(els[2].h, closeTo(0.42 * 0.85, 1e-9));
+      // New fields default sanely.
+      for (final e in els) {
+        expect(e.rot, 0);
+        expect(e.opacity, 1.0);
+        expect(e.locked, isFalse);
+        expect(e.hidden, isFalse);
+      }
+    });
+
+    test('v2 JSON still carries a legacy size for pre-v2 receivers', () {
+      final t = Template.fromJson({
+        'name': 'x',
+        'pages': [
+          {
+            'name': 'p',
+            'elements': [
+              {'kind': 'wheel', 'x': 0.3, 'y': 0.55, 'w': 0.5, 'h': 0.5},
+            ],
+          },
+        ],
+      });
+      final raw = t.toJson();
+      final e = (raw['pages'] as List)
+          .first as Map<String, dynamic>;
+      final el = (e['elements'] as List).first as Map<String, dynamic>;
+      expect(el.containsKey('size'), isTrue);
+      expect(el['size'], closeTo(0.5, 1e-9)); // wheel aspect is 1:1
+      expect(el['w'], 0.5);
+      expect(el['h'], 0.5);
+    });
+
+    test('saved v1 layouts re-migrate identically (stable)', () {
+      const v1 = {
+        'name': 'Racing',
+        'pages': [
+          {
+            'name': 'Drive',
+            'elements': [
+              {'kind': 'wheel', 'x': 0.30, 'y': 0.55, 'size': 0.52},
+              {
+                'kind': 'pedalGas',
+                'x': 0.86,
+                'y': 0.38,
+                'size': 0.26,
+              },
+            ],
+          },
+        ],
+      };
+      final once = Template.fromJson(Map<String, dynamic>.from(v1));
+      final twice =
+          Template.fromJson(Map<String, dynamic>.from(once.toJson()));
+      for (final t in [once, twice]) {
+        for (final p in t.pages) {
+          for (final e in p.elements) {
+            expect(e.w, allOf(greaterThan(0), lessThanOrEqualTo(1.4)));
+          }
+        }
+      }
+      expect(twice.pages.first.elements.first.w,
+          once.pages.first.elements.first.w);
     });
   });
 
@@ -87,13 +196,43 @@ void main() {
       }
     });
 
-    test('gamepad has both sticks and buttons', () {
+    test('gamepad has both sticks, buttons and a d-pad', () {
       final g = Template.gamepad().pages.first;
-      expect(
-          g.elements.where((e) => e.kind == ElKind.stick).length, 2);
-      expect(
-          g.elements.where((e) => e.kind == ElKind.button).length >= 5,
+      expect(g.elements.where((e) => e.kind == ElKind.stick).length, 2);
+      expect(g.elements.where((e) => e.kind == ElKind.button).length >= 5,
           isTrue);
+      expect(g.elements.any((e) => e.kind == ElKind.dpad), isTrue);
+    });
+
+    test('truck preset uses fader + toggles', () {
+      final t = Template.truck().pages.first;
+      expect(t.elements.any((e) => e.kind == ElKind.slider), isTrue);
+      expect(t.elements.any((e) => e.kind == ElKind.toggle), isTrue);
+    });
+
+    test('all preset buttons are unique per multi-button element', () {
+      for (final t in Template.presets()) {
+        for (final p in t.pages) {
+          // Only elements that actually emit buttons participate.
+          final used = <int>{};
+          for (final e in p.elements) {
+            final emits = switch (e.kind) {
+              ElKind.prnd => 4,
+              ElKind.shift || ElKind.dpad => 4,
+              ElKind.button || ElKind.toggle => 1,
+              _ => 0,
+            };
+            if (emits == 0) continue;
+            final count = emits;
+            for (var i = 0; i < count; i++) {
+              final b = e.button + i;
+              expect(used.contains(b), isFalse,
+                  reason: 'button $b used twice in ${t.name}/${p.name}');
+              used.add(b);
+            }
+          }
+        }
+      }
     });
 
     test('no preset overlaps left and right sticks', () {
