@@ -209,9 +209,10 @@ class _PagePreviewPainter extends CustomPainter {
     for (var y = size.height / 4; y < size.height; y += size.height / 4) {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
     }
+    final short = size.height; // preview is landscape: height is the short edge
     for (final e in page.elements) {
-      final w = e.size * size.height * 1.6;
-      final h = e.size * size.height;
+      final w = e.w * short;
+      final h = e.h * short;
       final rect = Rect.fromCenter(
           center: Offset(e.x * size.width, e.y * size.height),
           width: w.clamp(10, size.width),
@@ -224,6 +225,8 @@ class _PagePreviewPainter extends CustomPainter {
             accent.withValues(alpha: 0.22),
           ElKind.stick => const Color(0x3358A6FF),
           ElKind.prnd || ElKind.shift => const Color(0x3346A758),
+          ElKind.dpad || ElKind.toggle => const Color(0x3346A758),
+          ElKind.slider => const Color(0x333DDC6A),
           ElKind.button => const Color(0x331A1D23),
         };
       final stroke = Paint()
@@ -235,6 +238,8 @@ class _PagePreviewPainter extends CustomPainter {
           ElKind.pedalBrake => accent,
           ElKind.stick => const Color(0xFF58A6FF),
           ElKind.prnd || ElKind.shift => const Color(0xFF46A758),
+          ElKind.dpad || ElKind.toggle => const Color(0xFF46A758),
+          ElKind.slider => const Color(0xFF3DDC6A),
           ElKind.button => const Color(0xFF3A404D),
         };
       final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(4));

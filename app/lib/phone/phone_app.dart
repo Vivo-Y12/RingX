@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/phone_proto.dart';
 import '../core/qr_payload.dart';
+import '../core/steer_config.dart';
 import '../core/templates.dart';
 import 'connect_screen.dart';
 
@@ -21,9 +22,14 @@ final PhoneSession phoneSession = PhoneSession();
 /// The phone's saved templates + active layout.
 final TemplatePrefs templatePrefs = TemplatePrefs();
 
+/// Steering / pedal / tilt calibration, shared by the driving screen and the
+calibration editor.
+final CalibrationStore calibrationStore = CalibrationStore();
+
 Future<void> runPhoneApp() async {
   WidgetsFlutterBinding.ensureInitialized();
   await templatePrefs.load();
+  await calibrationStore.load();
   runApp(const RingXPhoneApp());
 }
 
@@ -41,9 +47,9 @@ class RingXPhoneApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: scheme,
-        scaffoldBackgroundColor: const Color(0xFF0E1116),
+        scaffoldBackgroundColor: const Color(0xFF0B0D11),
         appBarTheme: const AppBarTheme(
-          backgroundColor: Color(0xFF12151B),
+          backgroundColor: Color(0xFF14171D),
           foregroundColor: Colors.white,
           elevation: 0,
         ),

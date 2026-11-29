@@ -1,9 +1,16 @@
 /// Control templates: what the phone controller screen shows.
 ///
 /// A template is pages of elements; each element is a positioned control
-/// (wheel, pedals, buttons, stick, gear selector) with its bindings. The
-/// same model is used by the phone editor, the phone controller renderer
-/// and the PC "Templates" screen — it syncs over the wire as JSON.
+/// (wheel, pedals, buttons, stick, gear selector, d-pad, toggle, fader) with
+/// its bindings. The same model is used by the phone editor, the phone
+/// controller renderer and the PC "Templates" screen — it syncs over the wire
+/// as JSON.
+///
+/// Schema v2 (this file): elements carry `w`/`h` (independent size as
+/// fractions of the play area's short edge), `rot`, `opacity`, `locked` and
+/// `hidden`. v1 payloads (single `size`) are migrated on decode, and v2 JSON
+/// still writes a derived `size` so pre-v2 receivers render positions and
+/// approximate sizes correctly.
 ///
 /// Everything decoded from JSON (disk or network) is clamped and validated:
 /// hand-edited or hostile payloads can only produce sane templates.
@@ -17,26 +24,64 @@ enum ElKind {
   button('Button'),
   stick('Thumbstick'),
   prnd('Gear Selector (PRND)'),
-  shift('Paddle Shifters');
+  shift('Paddle Shifters'),
+  dpad('D-Pad'),
+  toggle('Toggle Switch'),
+  slider('Fader');
 
   const ElKind(this.label);
   final String label;
 
   /// Element is positioned freely on the page (all of them are).
   bool get draggable => true;
+
+  /// v1 geometry: width/height multipliers of `size` — also used to derive
+  /// the legacy `size` field in v2 JSON for pre-v2 receivers.
+  static const Map<ElKind, (double, double)> v1Aspect = {
+    wheel: (1.0, 1.0),
+    pedalGas: (0.75, 1.15),
+    pedalBrake: (0.75, 1.15),
+    button: (1.0, 1.0),
+    stick: (1.0, 1.0),
+    prnd: (2.6, 0.85),
+    shift: (1.7, 1.5),
+    dpad: (1.0, 1.0),
+    toggle: (0.9, 0.55),
+    slider: (2.4, 0.6),
+  };
 }
 
-/// One control on a page. `x`/`y`/`size` are fractions of the play area so
-/// the same template works on any phone size.
+/// Default size (fraction of the play area's short edge) for new elements.
+double defaultSizeFor(ElKind kind) => switch (kind) {
+      ElKind.wheel => 0.52,
+      ElKind.pedalGas || ElKind.pedalBrake => 0.26,
+      ElKind.prnd => 0.16,
+      ElKind.shift => 0.18,
+      ElKind.dpad => 0.30,
+      ElKind.toggle => 0.34,
+      ElKind.slider => 0.30,
+      ElKind.button => 0.16,
+      ElKind.stick => 0.30,
+    };
+
+/// One control on a page. `x`/`y` are fractions of the play area (center of
+/// the element); `w`/`h` are fractions of the play area's short edge so the
+/// same template works on any phone size.
 class TplElement {
   const TplElement({
     required this.kind,
     required this.x,
     required this.y,
-    required this.size,
+    this.w = 0.16,
+    this.h = 0.16,
+    this.rot = 0,
+    this.opacity = 1.0,
+    this.locked = false,
+    this.hidden = false,
     this.label = '',
     this.button = 1,
     this.stickMap = 'left',
+    this.axis = 'throttle',
   });
 
   final ElKind kind;
@@ -45,46 +90,89 @@ class TplElement {
   final double x;
   final double y;
 
-  /// Element size, 0.12..0.6 of the play area's short edge.
-  final double size;
+  /// Width / height, 0.04..1.4 of the play area's short edge.
+  final double w;
+  final double h;
+
+  /// Rotation in degrees, -180..180.
+  final double rot;
+
+  /// 0.15..1.0.
+  final double opacity;
+
+  /// Locked elements are visible but resist editor drags.
+  final bool locked;
+
+  /// Hidden elements stay in the layout but are not rendered while driving.
+  final bool hidden;
 
   /// Short label shown on the control ('HORN', 'A', 'P'...). Max 12 chars.
   final String label;
 
   /// First vJoy button number (1..128). PRND uses `button..button+3`
-  /// (P/R/N/D); paddles use `button`/`button+1` (+/-).
+  /// (P/R/N/D); paddles use `button`/`button+1` (+/-); d-pad uses
+  /// `button..button+3` (up/right/down/left).
   final int button;
 
   /// Which stick this is when [kind] is [ElKind.stick]: 'left' or 'right'.
   final String stickMap;
 
+  /// Which analog axis a fader drives when [kind] is [ElKind.slider]:
+  /// 'throttle' or 'brake'.
+  final String axis;
+
   TplElement copyWith({
     double? x,
     double? y,
-    double? size,
+    double? w,
+    double? h,
+    double? rot,
+    double? opacity,
+    bool? locked,
+    bool? hidden,
     String? label,
     int? button,
     String? stickMap,
+    String? axis,
   }) =>
       TplElement(
         kind: kind,
         x: x ?? this.x,
         y: y ?? this.y,
-        size: size ?? this.size,
+        w: w ?? this.w,
+        h: h ?? this.h,
+        rot: rot ?? this.rot,
+        opacity: opacity ?? this.opacity,
+        locked: locked ?? this.locked,
+        hidden: hidden ?? this.hidden,
         label: label ?? this.label,
         button: button ?? this.button,
         stickMap: stickMap ?? this.stickMap,
+        axis: axis ?? this.axis,
       );
 
-  Map<String, dynamic> toJson() => {
-        'kind': kind.name,
-        'x': x,
-        'y': y,
-        'size': size,
-        'label': label,
-        'button': button,
-        'stick': stickMap,
-      };
+  Map<String, dynamic> toJson() {
+    final (aw, ah) = ElKind.v1Aspect[kind] ?? (1.0, 1.0);
+    // Legacy `size`: the base scale that reproduces w/h through the v1
+    // per-kind aspect multipliers. Pre-v2 receivers clamp 0.12..0.6.
+    final size = ((w / aw + h / ah) / 2).clamp(0.08, 1.0);
+    return {
+      'kind': kind.name,
+      'x': x,
+      'y': y,
+      'size': size,
+      'w': w,
+      'h': h,
+      'rot': rot,
+      'op': opacity,
+      'lock': locked,
+      'hide': hidden,
+      'label': label,
+      'button': button,
+      'stick': stickMap,
+      'axis': axis,
+    };
+  }
 
   static TplElement fromJson(Map<String, dynamic> json) {
     final kind = ElKind.values
@@ -92,15 +180,35 @@ class TplElement {
     var label = (json['label'] ?? '') as String;
     if (label.length > 12) label = label.substring(0, 12);
     final stick = json['stick'] == 'right' ? 'right' : 'left';
+    final axis = json['axis'] == 'brake' ? 'brake' : 'throttle';
     final button = _clampInt(json['button'], 1, 125, 1);
+    final (aw, ah) = ElKind.v1Aspect[kind] ?? (1.0, 1.0);
+    // v2 geometry when present; otherwise migrate from v1 `size`.
+    final legacy = _clampFrac(json['size'], 0.04, 1.4, defaultSizeFor(kind));
+    final w = json['w'] is num
+        ? _clampFrac(json['w'], 0.04, 1.4, legacy * aw)
+        : legacy * aw;
+    final h = json['h'] is num
+        ? _clampFrac(json['h'], 0.04, 1.4, legacy * ah)
+        : legacy * ah;
+    var rot = (json['rot'] as num?)?.toDouble() ?? 0;
+    if (rot.isNaN) rot = 0;
+    if (rot > 180) rot = 180;
+    if (rot < -180) rot = -180;
     return TplElement(
       kind: kind,
       x: _clampFrac(json['x'], 0.02, 0.98, 0.5),
       y: _clampFrac(json['y'], 0.02, 0.98, 0.5),
-      size: _clampFrac(json['size'], 0.12, 0.6, 0.28),
+      w: w,
+      h: h,
+      rot: rot,
+      opacity: _clampFrac(json['op'], 0.15, 1.0, 1.0),
+      locked: json['lock'] == true,
+      hidden: json['hide'] == true,
       label: label,
       button: button,
       stickMap: kind == ElKind.stick ? stick : 'left',
+      axis: kind == ElKind.slider ? axis : 'throttle',
     );
   }
 }
@@ -112,7 +220,7 @@ class TplPage {
   final List<TplElement> elements;
 
   /// Max elements per page — keeps junk payloads bounded.
-  static const int maxElements = 24;
+  static const int maxElements = 32;
 
   TplPage copyWith({String? name, List<TplElement>? elements}) =>
       TplPage(name: name ?? this.name, elements: elements ?? this.elements);
@@ -177,108 +285,158 @@ class Template {
 
   // ---- Built-in layouts (RojX-style) --------------------------------------
 
-  /// Full racing layout: wheel + tilt-ready, pedals, PRND, paddles, buttons.
-  static Template racing() => Template(
+  /// Full racing layout: wheel + pedals, PRND, paddles, horn/e-brake buttons.
+  static Template racing() => const Template(
         name: 'Racing',
         pages: [
-          const TplPage(
+          TplPage(
             name: 'Drive',
             elements: [
-              TplElement(kind: ElKind.wheel, x: 0.30, y: 0.55, size: 0.52),
+              TplElement(kind: ElKind.wheel, x: 0.30, y: 0.56, w: 0.52, h: 0.52),
               TplElement(
-                  kind: ElKind.pedalGas, x: 0.86, y: 0.38, size: 0.26),
+                  kind: ElKind.pedalGas, x: 0.87, y: 0.34, w: 0.17, h: 0.27),
               TplElement(
-                  kind: ElKind.pedalBrake, x: 0.86, y: 0.78, size: 0.26),
-              TplElement(kind: ElKind.prnd, x: 0.30, y: 0.14, size: 0.42, button: 9),
-              TplElement(kind: ElKind.shift, x: 0.58, y: 0.50, size: 0.30, button: 13),
+                  kind: ElKind.pedalBrake, x: 0.87, y: 0.74, w: 0.17, h: 0.27),
+              TplElement(
+                  kind: ElKind.prnd, x: 0.14, y: 0.14, w: 0.40, h: 0.13, button: 9),
+              TplElement(
+                  kind: ElKind.shift, x: 0.60, y: 0.40, w: 0.26, h: 0.24, button: 13),
               TplElement(
                   kind: ElKind.button,
-                  x: 0.60, y: 0.24, size: 0.18,
+                  x: 0.14, y: 0.42, w: 0.13, h: 0.13,
                   label: 'HORN', button: 1),
               TplElement(
                   kind: ElKind.button,
-                  x: 0.60, y: 0.76, size: 0.18,
+                  x: 0.14, y: 0.72, w: 0.13, h: 0.13,
                   label: 'E-BRK', button: 2),
-            ],
-          ),
-          const TplPage(
-            name: 'Extras',
-            elements: [
-              TplElement(kind: ElKind.wheel, x: 0.30, y: 0.55, size: 0.52),
-              TplElement(
-                  kind: ElKind.pedalGas, x: 0.86, y: 0.38, size: 0.26),
-              TplElement(
-                  kind: ElKind.pedalBrake, x: 0.86, y: 0.78, size: 0.26),
               TplElement(
                   kind: ElKind.button,
-                  x: 0.58, y: 0.20, size: 0.16,
+                  x: 0.60, y: 0.86, w: 0.12, h: 0.12,
+                  label: 'CAM', button: 6),
+            ],
+          ),
+          TplPage(
+            name: 'Extras',
+            elements: [
+              TplElement(kind: ElKind.wheel, x: 0.30, y: 0.56, w: 0.52, h: 0.52),
+              TplElement(
+                  kind: ElKind.pedalGas, x: 0.87, y: 0.34, w: 0.17, h: 0.27),
+              TplElement(
+                  kind: ElKind.pedalBrake, x: 0.87, y: 0.74, w: 0.17, h: 0.27),
+              TplElement(
+                  kind: ElKind.button,
+                  x: 0.57, y: 0.16, w: 0.12, h: 0.12,
                   label: 'SIG L', button: 3),
               TplElement(
                   kind: ElKind.button,
-                  x: 0.58, y: 0.44, size: 0.16,
+                  x: 0.57, y: 0.38, w: 0.12, h: 0.12,
                   label: 'SIG R', button: 4),
               TplElement(
                   kind: ElKind.button,
-                  x: 0.58, y: 0.68, size: 0.16,
+                  x: 0.57, y: 0.60, w: 0.12, h: 0.12,
                   label: 'LIGHT', button: 5),
               TplElement(
                   kind: ElKind.button,
-                  x: 0.58, y: 0.90, size: 0.16,
+                  x: 0.57, y: 0.82, w: 0.12, h: 0.12,
                   label: 'CAM', button: 6),
+              TplElement(
+                  kind: ElKind.toggle,
+                  x: 0.12, y: 0.50, w: 0.24, h: 0.15,
+                  label: 'WIPER', button: 7),
             ],
           ),
         ],
       );
 
   /// Dual-thumbstick layout for non-racing games.
-  static Template gamepad() => Template(
+  static Template gamepad() => const Template(
         name: 'Gamepad',
         pages: [
-          const TplPage(
+          TplPage(
             name: 'Pad',
             elements: [
-              TplElement(kind: ElKind.stick, x: 0.20, y: 0.62, size: 0.34,
+              TplElement(
+                  kind: ElKind.stick, x: 0.20, y: 0.60, w: 0.32, h: 0.32,
                   stickMap: 'left'),
-              TplElement(kind: ElKind.stick, x: 0.80, y: 0.62, size: 0.34,
+              TplElement(
+                  kind: ElKind.stick, x: 0.80, y: 0.60, w: 0.32, h: 0.32,
                   stickMap: 'right'),
               TplElement(
-                  kind: ElKind.button, x: 0.63, y: 0.24, size: 0.16,
+                  kind: ElKind.dpad, x: 0.20, y: 0.16, w: 0.20, h: 0.20, button: 20),
+              TplElement(
+                  kind: ElKind.button, x: 0.64, y: 0.22, w: 0.12, h: 0.12,
                   label: 'Y', button: 1),
               TplElement(
-                  kind: ElKind.button, x: 0.55, y: 0.40, size: 0.16,
+                  kind: ElKind.button, x: 0.55, y: 0.40, w: 0.12, h: 0.12,
                   label: 'X', button: 2),
               TplElement(
-                  kind: ElKind.button, x: 0.71, y: 0.40, size: 0.16,
+                  kind: ElKind.button, x: 0.73, y: 0.40, w: 0.12, h: 0.12,
                   label: 'B', button: 3),
               TplElement(
-                  kind: ElKind.button, x: 0.63, y: 0.56, size: 0.16,
+                  kind: ElKind.button, x: 0.64, y: 0.58, w: 0.12, h: 0.12,
                   label: 'A', button: 4),
               TplElement(
-                  kind: ElKind.button, x: 0.37, y: 0.22, size: 0.14,
+                  kind: ElKind.button, x: 0.36, y: 0.30, w: 0.11, h: 0.11,
                   label: 'LB', button: 5),
               TplElement(
-                  kind: ElKind.button, x: 0.87, y: 0.22, size: 0.14,
+                  kind: ElKind.button, x: 0.88, y: 0.30, w: 0.11, h: 0.11,
                   label: 'RB', button: 6),
               TplElement(
-                  kind: ElKind.button, x: 0.37, y: 0.90, size: 0.14,
+                  kind: ElKind.button, x: 0.64, y: 0.84, w: 0.13, h: 0.13,
                   label: 'MENU', button: 7),
             ],
           ),
         ],
       );
 
+  /// Truck layout: wheel + pedals + PRND + fader + common cabin switches.
+  static Template truck() => const Template(
+        name: 'Truck',
+        pages: [
+          TplPage(
+            name: 'Cabin',
+            elements: [
+              TplElement(kind: ElKind.wheel, x: 0.30, y: 0.58, w: 0.50, h: 0.50),
+              TplElement(
+                  kind: ElKind.pedalGas, x: 0.88, y: 0.32, w: 0.15, h: 0.25),
+              TplElement(
+                  kind: ElKind.pedalBrake, x: 0.88, y: 0.72, w: 0.15, h: 0.25),
+              TplElement(
+                  kind: ElKind.prnd, x: 0.13, y: 0.12, w: 0.38, h: 0.12, button: 9),
+              TplElement(
+                  kind: ElKind.slider, x: 0.60, y: 0.16, w: 0.30, h: 0.08,
+                  label: 'RET', axis: 'brake'),
+              TplElement(
+                  kind: ElKind.shift, x: 0.60, y: 0.44, w: 0.24, h: 0.22, button: 13),
+              TplElement(
+                  kind: ElKind.toggle,
+                  x: 0.13, y: 0.44, w: 0.22, h: 0.14,
+                  label: 'LIGHT', button: 3),
+              TplElement(
+                  kind: ElKind.toggle,
+                  x: 0.13, y: 0.68, w: 0.22, h: 0.14,
+                  label: 'WIPER', button: 7),
+              TplElement(
+                  kind: ElKind.button,
+                  x: 0.60, y: 0.80, w: 0.12, h: 0.12,
+                  label: 'HAZRD', button: 8),
+            ],
+          ),
+        ],
+      );
+
   /// Minimal layout: wheel + two pedals only.
-  static Template lite() => Template(
+  static Template lite() => const Template(
         name: 'Lite',
         pages: [
-          const TplPage(
+          TplPage(
             name: 'Drive',
             elements: [
-              TplElement(kind: ElKind.wheel, x: 0.34, y: 0.55, size: 0.56),
+              TplElement(kind: ElKind.wheel, x: 0.34, y: 0.55, w: 0.56, h: 0.56),
               TplElement(
-                  kind: ElKind.pedalGas, x: 0.86, y: 0.38, size: 0.26),
+                  kind: ElKind.pedalGas, x: 0.86, y: 0.34, w: 0.17, h: 0.27),
               TplElement(
-                  kind: ElKind.pedalBrake, x: 0.86, y: 0.78, size: 0.26),
+                  kind: ElKind.pedalBrake, x: 0.86, y: 0.74, w: 0.17, h: 0.27),
             ],
           ),
         ],
@@ -286,7 +444,7 @@ class Template {
 
   /// All factory layouts, in menu order.
   static List<Template> presets() =>
-      [racing(), gamepad(), lite()];
+      [racing(), gamepad(), truck(), lite()];
 }
 
 int _clampInt(dynamic v, int min, int max, int fallback) {
