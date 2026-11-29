@@ -23,7 +23,7 @@ final PhoneSession phoneSession = PhoneSession();
 final TemplatePrefs templatePrefs = TemplatePrefs();
 
 /// Steering / pedal / tilt calibration, shared by the driving screen and the
-calibration editor.
+/// calibration editor.
 final CalibrationStore calibrationStore = CalibrationStore();
 
 Future<void> runPhoneApp() async {
