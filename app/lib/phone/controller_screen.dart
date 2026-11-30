@@ -390,7 +390,7 @@ class _ControllerScreenState extends State<ControllerScreen> {
       title: Text(label, style: const TextStyle(fontSize: 14)),
       trailing: trailing,
       // Trailing-switch tiles pass no onTap; keep the tile enabled-looking.
-      onTap: onTap ?? () => {},
+      onTap: onTap ?? () {},
       dense: true,
     );
   }
