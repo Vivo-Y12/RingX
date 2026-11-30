@@ -96,7 +96,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   items: const [
                     DropdownMenuItem(value: 9870, child: Text('9870 (default)')),
                     DropdownMenuItem(value: 8765, child: Text('8765')),
-                    DropdownMenuItem(value: 5555, child: Text('5555 (RojX-style)')),
+                    DropdownMenuItem(value: 5555, child: Text('5555')),
                   ],
                   onChanged: (v) => setState(() {
                     _draft = _draft.copyWith(phonePort: v!);

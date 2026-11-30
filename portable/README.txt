@@ -26,13 +26,13 @@ ONE-TIME SETUP (about 5 minutes, ~350 MB disk)
    - The 64-bit version is required (bin\vJoyInterface.dll is 64-bit).
    - "Install tkinter" is on by default — leave it checked.
 
-2) vJoy driver — you can SKIP this if RojX or vJoy worked on this PC before.
+2) vJoy driver — you can SKIP this if vJoy worked on this PC before.
    Otherwise run:   drivers\vJoySetup.exe
    (install → reboot → keep default "Device 1" configuration)
 
 RUN
 ---
-   Double-click  ringx.pyw   (or ringx.bat)
+   Double-click  ringx.pyw  (or ringx.bat)
    The dashboard should say: "vJoy device 1 acquired" and "keyboard hook
    active". If it says the driver is missing, run drivers\vJoySetup.exe.
 

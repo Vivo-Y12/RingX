@@ -1,5 +1,5 @@
 /// RingX phone design tokens — one dark, motorsport-inspired palette shared
-/// by every controller screen (RojX-class look: near-black surfaces, subtle
+/// by every controller screen (near-black surfaces, subtle
 /// top highlights, amber accents, LED-green readouts).
 library;
 
