@@ -187,7 +187,7 @@ class _TemplateCard extends StatelessWidget {
   }
 }
 
-/// Draws one page as colored element tags — RojX-style: amber for axes,
+/// Draws one page as colored element tags — amber for axes,
 /// blue for sticks, dark pills for buttons.
 class _PagePreviewPainter extends CustomPainter {
   _PagePreviewPainter({required this.page, required this.accent});

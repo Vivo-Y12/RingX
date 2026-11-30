@@ -375,7 +375,7 @@ class _ControllerScreenState extends State<ControllerScreen> {
           setState(() => _tpl = templatePrefs.active);
         }
       case 'templates':
-        await _pickTemplate();
+        _pickTemplate();
       case 'send':
         _sendTemplateToPc();
       case 'disconnect':
@@ -390,7 +390,7 @@ class _ControllerScreenState extends State<ControllerScreen> {
       title: Text(label, style: const TextStyle(fontSize: 14)),
       trailing: trailing,
       // Trailing-switch tiles pass no onTap; keep the tile enabled-looking.
-      onTap: onTap ?? () {},
+      onTap: onTap ?? () => {},
       dense: true,
     );
   }
@@ -507,7 +507,7 @@ class _TopBar extends StatelessWidget {
               ],
             ),
             const Spacer(),
-            // Page pill (RojX-style "Page 1 v").
+            // Page pill ("Page 1 v").
             if (pages.length > 1)
               Container(
                 padding:

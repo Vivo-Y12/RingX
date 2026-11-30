@@ -283,7 +283,7 @@ class Template {
   Template copyWith({String? name, List<TplPage>? pages}) =>
       Template(name: name ?? this.name, pages: pages ?? this.pages);
 
-  // ---- Built-in layouts (RojX-style) --------------------------------------
+  // ---- Built-in layouts ----------------------------------------------------
 
   /// Full racing layout: wheel + pedals, PRND, paddles, horn/e-brake buttons.
   static Template racing() => const Template(
