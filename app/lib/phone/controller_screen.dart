@@ -375,7 +375,7 @@ class _ControllerScreenState extends State<ControllerScreen> {
           setState(() => _tpl = templatePrefs.active);
         }
       case 'templates':
-        _pickTemplate();
+        await _pickTemplate();
       case 'send':
         _sendTemplateToPc();
       case 'disconnect':
