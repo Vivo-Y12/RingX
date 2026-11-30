@@ -32,7 +32,7 @@ ONE-TIME SETUP (about 5 minutes, ~350 MB disk)
 
 RUN
 ---
-   Double-click  ringx.pyw  (or ringx.bat)
+   Double-click  ringx.pyw   (or ringx.bat)
    The dashboard should say: "vJoy device 1 acquired" and "keyboard hook
    active". If it says the driver is missing, run drivers\vJoySetup.exe.
 
