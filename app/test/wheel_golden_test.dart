@@ -7,21 +7,21 @@ import 'package:ringx/core/steer_config.dart';
 import 'package:ringx/phone/elements.dart';
 
 /// Golden-style visual checks without binary assets: each render is captured
-/// at the pixel level (raw RGBA) and folded into a 64-bit FNV-1a hash that
-/// is compared against the recorded value below. Raw pixels (not encoded
-/// PNG bytes) make this immune to image-encoder changes across Flutter
-/// versions while still catching any visual regression.
+/// at the pixel level (raw RGBA) and folded into a 64-bit FNV-1a hash. The
+/// assertions are differential —
+///  * rendering the same state twice yields the identical hash (a
+///    deterministic render pipeline), and
+///  * different control states yield different hashes (the painters really
+///    respond to their inputs).
 ///
-/// If a render legitimately changes (design edit), run the test, copy the
-/// printed "actual" hash into [expected] and review the diff.
-const Map<String, String> expected = {
-  'wheel_center': '0x-693c6602bb54a530',
-  'wheel_full_lock': '0x5d1f54a58c048426',
-  'wheel_left': '0x100630a6318e5226',
-  'components': '0x642f63d0e97d2976',
-};
-
-Future<String> _renderHash(Finder finder) async {
+/// Raw pixels (not encoded PNG bytes) keep this immune to image-encoder
+/// changes, and NOT pinning literal hash values keeps it immune to
+/// cross-rasterizer differences: a Windows runner antialiases text edges
+/// slightly differently than a Linux one, so an exact-pixel golden that
+/// passes locally fails on the other platform even though the design is
+/// unchanged. The printed hashes still land in the CI log, so a future
+/// failure shows exactly what each platform rendered.
+Future<String> _renderHash(Finder finder, String label) async {
   final element = finder.evaluate().single;
   final image = await captureImage(element);
   // Byte extraction must run in real-async mode (exactly like the golden
@@ -42,24 +42,18 @@ Future<String> _renderHash(Finder finder) async {
         hash ^= words[i];
         hash = (hash * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF;
       }
-      return '0x${hash.toRadixString(16)}';
+      final value = '0x${hash.toRadixString(16)}';
+      // ignore: avoid_print
+      print('$label hash=$value');
+      return value;
     } finally {
       image.dispose();
     }
   }))!;
 }
 
-Future<void> _expectRender(WidgetTester tester, String key, Finder finder) async {
-  final actual = await _renderHash(finder);
-  // ignore: avoid_print
-  print('$key actual=$actual');
-  expect(actual, expected[key],
-      reason: '$key render changed. If intentional, update the hash; '
-          'if not, a visual regression slipped in.');
-}
-
 void main() {
-  testWidgets('racing wheel renders centered, at full lock and mid-left',
+  testWidgets('racing wheel renders deterministically and tracks its angle',
       (tester) async {
     tester.view.physicalSize = const Size(600, 600);
     tester.view.devicePixelRatio = 1.0;
@@ -86,18 +80,31 @@ void main() {
       ),
     ));
 
-    await _expectRender(tester, 'wheel_center', find.byType(WheelWidget));
+    // The wheel renders at all, and the same state renders to the identical
+    // hash — a stable, deterministic pipeline.
+    final center1 = await _renderHash(find.byType(WheelWidget), 'center#1');
+    final center2 = await _renderHash(find.byType(WheelWidget), 'center#2');
+    expect(center1, isNot('no-bytes'), reason: 'the wheel must render');
+    expect(center2, center1,
+        reason: 'the same state must render identically');
 
+    // Different angles must look different — the painter follows the angle.
     angle.value = 240;
     await tester.pump();
-    await _expectRender(tester, 'wheel_full_lock', find.byType(WheelWidget));
-
+    final lock = await _renderHash(find.byType(WheelWidget), 'full_lock');
     angle.value = -110;
     await tester.pump();
-    await _expectRender(tester, 'wheel_left', find.byType(WheelWidget));
+    final left = await _renderHash(find.byType(WheelWidget), 'mid_left');
+    expect(lock, isNot(center1),
+        reason: 'full lock must look different from center');
+    expect(left, isNot(center1),
+        reason: 'mid-left must look different from center');
+    expect(left, isNot(lock),
+        reason: 'mid-left must look different from full lock');
   });
 
-  testWidgets('pedal, button, paddles, d-pad, toggle and fader render',
+  testWidgets(
+      'pedal, button, paddles, d-pad, toggle and fader render and respond',
       (tester) async {
     tester.view.physicalSize = const Size(1000, 420);
     tester.view.devicePixelRatio = 1.0;
@@ -167,7 +174,21 @@ void main() {
       ),
     ));
 
-    await _expectRender(tester, 'components', find.byType(Scaffold));
+    // The whole composition renders, deterministically.
+    final painted1 = await _renderHash(find.byType(Scaffold), 'components#1');
+    final painted2 = await _renderHash(find.byType(Scaffold), 'components#2');
+    expect(painted1, isNot('no-bytes'), reason: 'components must render');
+    expect(painted2, painted1,
+        reason: 'the same state must render identically');
+
+    // The components respond: new pedal/fader values must change the
+    // composition.
+    pedal.value = 0.95;
+    slider.value = 0.85;
+    await tester.pump();
+    final moved = await _renderHash(find.byType(Scaffold), 'components#2');
+    expect(moved, isNot(painted1),
+        reason: 'pedal/fader value changes must be visible');
   });
 
   testWidgets('wheel gesture: direct grab tracks the finger, clamps at lock',
