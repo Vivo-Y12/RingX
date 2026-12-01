@@ -1,6 +1,8 @@
 /// Touch controls rendered from template elements: steering wheel, pedals,
 /// round buttons, thumbsticks, PRND selector, paddle shifters, d-pad, toggle
-/// switches and faders.
+/// switches and faders. Every control can also render a photo skin behind
+/// its live painter (see element_skins.dart): the painter always draws the
+/// live values on top, so a skin is purely a background layer.
 ///
 /// Interaction model: every widget receives a [ValueNotifier] it owns for its
 /// live value. Gesture handlers write the notifier directly — no parent
@@ -18,6 +20,7 @@ import 'package:flutter/services.dart';
 import '../core/steer_config.dart';
 import '../core/templates.dart';
 import 'design.dart';
+import 'element_skins.dart';
 
 /// Steer -1..1 from finger rotation around the wheel center.
 ///
@@ -34,6 +37,7 @@ class WheelWidget extends StatefulWidget {
     required this.config,
     this.onGrab,
     this.onRelease,
+    this.skin,
     this.enabled = true,
   });
 
@@ -50,6 +54,9 @@ class WheelWidget extends StatefulWidget {
 
   /// Finger lifted — the parent should start auto-centering if configured.
   final VoidCallback? onRelease;
+
+  /// Optional photo skin key rendered behind the live wheel painter.
+  final String? skin;
 
   final bool enabled;
 
@@ -128,13 +135,18 @@ class _WheelWidgetState extends State<WheelWidget> {
       onPanEnd: widget.enabled ? (_) => widget.onRelease?.call() : null,
       onPanCancel:
           widget.enabled ? () => widget.onRelease?.call() : null,
-      child: CustomPaint(
-        painter: _RacingWheelPainter(
-          angle: widget.angleDeg,
-          config: widget.config,
-          enabled: widget.enabled,
+      child: SkinBackdrop(
+        skin: widget.skin,
+        circle: true,
+        child: CustomPaint(
+          painter: _RacingWheelPainter(
+            angle: widget.angleDeg,
+            config: widget.config,
+            enabled: widget.enabled,
+            skinned: widget.skin != null,
+          ),
+          size: Size.infinite,
         ),
-        size: Size.infinite,
       ),
     );
   }
@@ -148,11 +160,16 @@ class _RacingWheelPainter extends CustomPainter {
     required this.angle,
     required this.config,
     required this.enabled,
+    this.skinned = false,
   }) : super(repaint: angle);
 
   final ValueNotifier<double> angle;
   final SteerConfig config;
   final bool enabled;
+
+  /// Photo skin behind the plate: the opaque backplate is skipped so the
+  /// photo shows through, and everything live still paints on top.
+  final bool skinned;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -180,14 +197,16 @@ class _RacingWheelPainter extends CustomPainter {
   }
 
   void _backplate(Canvas canvas, Offset c, double r) {
-    canvas.drawCircle(
-      c,
-      r,
-      Paint()
-        ..shader = RadialGradient(
-          colors: [const Color(0xFF171B22), const Color(0xFF0C0E12)],
-        ).createShader(Rect.fromCircle(center: c, radius: r)),
-    );
+    if (!skinned) {
+      canvas.drawCircle(
+        c,
+        r,
+        Paint()
+          ..shader = RadialGradient(
+            colors: [const Color(0xFF171B22), const Color(0xFF0C0E12)],
+          ).createShader(Rect.fromCircle(center: c, radius: r)),
+      );
+    }
     canvas.drawCircle(
       c,
       r,
@@ -429,7 +448,7 @@ class _RacingWheelPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_RacingWheelPainter old) =>
-      old.config != config || old.enabled != enabled;
+      old.config != config || old.enabled != enabled || old.skinned != skinned;
 }
 
 /// Analog pedal: finger height maps to travel, hinged look with tick marks.
@@ -441,6 +460,7 @@ class PedalWidget extends StatefulWidget {
     required this.label,
     required this.color,
     required this.config,
+    this.skin,
     this.enabled = true,
   });
 
@@ -449,6 +469,9 @@ class PedalWidget extends StatefulWidget {
   final String label;
   final Color color;
   final PedalConfig config;
+
+  /// Optional photo skin key rendered behind the live pedal painter.
+  final String? skin;
   final bool enabled;
 
   @override
@@ -466,13 +489,18 @@ class _PedalWidgetState extends State<PedalWidget> {
         onPanUpdate: (d) => _setFrom(d.localPosition),
         onPanEnd: (_) => _release(),
         onPanCancel: () => _release(),
-        child: CustomPaint(
-          painter: _PedalPainter(
-            value: widget.value,
-            label: widget.label,
-            color: widget.color,
+        child: SkinBackdrop(
+          skin: widget.skin,
+          radius: 12,
+          child: CustomPaint(
+            painter: _PedalPainter(
+              value: widget.value,
+              label: widget.label,
+              color: widget.color,
+              skinned: widget.skin != null,
+            ),
+            size: Size.infinite,
           ),
-          size: Size.infinite,
         ),
       ),
     );
@@ -495,21 +523,35 @@ class _PedalPainter extends CustomPainter {
     required this.value,
     required this.label,
     required this.color,
+    this.skinned = false,
   }) : super(repaint: value);
 
   final ValueNotifier<double> value;
   final String label;
   final Color color;
 
+  /// Photo skin behind the pedal: the photo is the pedal body.
+  final bool skinned;
+
   @override
   void paint(Canvas canvas, Size size) {
     final v = value.value.clamp(0.0, 1.0);
     final rect = Offset.zero & size;
-    ElementSurface.paint(canvas, rect, 12);
-
     // Pedal plate (inset).
     final plate = rect.deflate(6);
-    ElementSurface.paint(canvas, plate, 9, base: kPlastic);
+    if (!skinned) {
+      ElementSurface.paint(canvas, rect, 12);
+      ElementSurface.paint(canvas, plate, 9, base: kPlastic);
+    } else {
+      // Skin mode: the photo is the pedal body — just frame it.
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(12)),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5
+          ..color = kLine,
+      );
+    }
     // Grip ribs.
     final rib = Paint()..color = const Color(0xFF2A2F38);
     for (var y = plate.top + 8; y < plate.bottom - 4; y += 7) {
@@ -560,7 +602,7 @@ class _PedalPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_PedalPainter old) =>
-      old.label != label || old.color != color;
+      old.label != label || old.color != color || old.skinned != skinned;
 }
 
 /// Round momentary button with a pressed glow.
@@ -571,6 +613,7 @@ class TouchButtonWidget extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.color,
+    this.skin,
     this.enabled = true,
   });
 
@@ -578,6 +621,9 @@ class TouchButtonWidget extends StatelessWidget {
   final String label;
   final ValueChanged<bool> onPressed;
   final Color? color;
+
+  /// Optional photo skin key rendered behind the live button painter.
+  final String? skin;
   final bool enabled;
 
   @override
@@ -590,10 +636,17 @@ class TouchButtonWidget extends StatelessWidget {
         onTapDown: (_) => onPressed(true),
         onTapUp: (_) => onPressed(false),
         onTapCancel: () => onPressed(false),
-        child: CustomPaint(
-          painter: _RoundButtonPainter(
-              pressed: pressed, label: label, color: accent),
-          size: Size.infinite,
+        child: SkinBackdrop(
+          skin: skin,
+          circle: true,
+          child: CustomPaint(
+            painter: _RoundButtonPainter(
+                pressed: pressed,
+                label: label,
+                color: accent,
+                skinned: skin != null),
+            size: Size.infinite,
+          ),
         ),
       ),
     );
@@ -601,12 +654,19 @@ class TouchButtonWidget extends StatelessWidget {
 }
 
 class _RoundButtonPainter extends CustomPainter {
-  _RoundButtonPainter(
-      {required this.pressed, required this.label, required this.color});
+  _RoundButtonPainter({
+    required this.pressed,
+    required this.label,
+    required this.color,
+    this.skinned = false,
+  });
 
   final bool pressed;
   final String label;
   final Color color;
+
+  /// Photo skin behind the button: the opaque machined body is skipped.
+  final bool skinned;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -618,18 +678,27 @@ class _RoundButtonPainter extends CustomPainter {
     if (pressed) {
       canvas.drawCircle(c, r + 4, Paint()..color = color.withValues(alpha: 0.18));
     }
-    // Machined body.
-    canvas.drawCircle(
-      c,
-      r,
-      Paint()
-        ..shader = RadialGradient(
-          center: const Alignment(0, -0.5),
-          colors: pressed
-              ? [color.withValues(alpha: 0.55), color.withValues(alpha: 0.30)]
-              : [const Color(0xFF232830), kPlastic],
-        ).createShader(Rect.fromCircle(center: c, radius: r)),
-    );
+    // Machined body (the photo skin replaces it in skin mode).
+    if (!skinned) {
+      canvas.drawCircle(
+        c,
+        r,
+        Paint()
+          ..shader = RadialGradient(
+            center: const Alignment(0, -0.5),
+            colors: pressed
+                ? [color.withValues(alpha: 0.55), color.withValues(alpha: 0.30)]
+                : [const Color(0xFF232830), kPlastic],
+          ).createShader(Rect.fromCircle(center: c, radius: r)),
+      );
+    } else if (pressed) {
+      // Skin mode: a flat pressed tint keeps the press readable on the photo.
+      canvas.drawCircle(
+        c,
+        r,
+        Paint()..color = color.withValues(alpha: 0.30),
+      );
+    }
     // Bezel ring.
     canvas.drawCircle(
       c,
@@ -663,7 +732,10 @@ class _RoundButtonPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_RoundButtonPainter old) =>
-      old.pressed != pressed || old.label != label || old.color != color;
+      old.pressed != pressed ||
+      old.label != label ||
+      old.color != color ||
+      old.skinned != skinned;
 }
 
 /// Analog thumbstick with a spring knob.
@@ -672,6 +744,7 @@ class StickWidget extends StatefulWidget {
     super.key,
     required this.offset,
     required this.onStick,
+    this.skin,
     this.enabled = true,
   });
 
@@ -681,6 +754,8 @@ class StickWidget extends StatefulWidget {
   /// New normalized (dx, dy).
   final ValueChanged<Offset> onStick;
 
+  /// Optional photo skin key rendered behind the live stick painter.
+  final String? skin;
   final bool enabled;
 
   @override
@@ -698,9 +773,14 @@ class _StickWidgetState extends State<StickWidget> {
         onPanUpdate: (d) => _setFrom(d.localPosition),
         onPanEnd: (_) => widget.onStick(Offset.zero),
         onPanCancel: () => widget.onStick(Offset.zero),
-        child: CustomPaint(
-          painter: _StickPainter(offset: widget.offset),
-          size: Size.infinite,
+        child: SkinBackdrop(
+          skin: widget.skin,
+          circle: true,
+          child: CustomPaint(
+            painter: _StickPainter(
+                offset: widget.offset, skinned: widget.skin != null),
+            size: Size.infinite,
+          ),
         ),
       ),
     );
@@ -720,23 +800,29 @@ class _StickWidgetState extends State<StickWidget> {
 }
 
 class _StickPainter extends CustomPainter {
-  _StickPainter({required this.offset}) : super(repaint: offset);
+  _StickPainter({required this.offset, this.skinned = false})
+      : super(repaint: offset);
 
   final ValueNotifier<Offset> offset;
+
+  /// Photo skin behind the dish: the opaque plate fill is skipped.
+  final bool skinned;
 
   @override
   void paint(Canvas canvas, Size size) {
     final c = size.center(Offset.zero);
     final r = math.min(size.width, size.height) / 2 - 3;
     if (r <= 0) return;
-    canvas.drawCircle(
-      c,
-      r,
-      Paint()
-        ..shader = RadialGradient(
-          colors: const [Color(0xFF161A20), Color(0xFF0D1015)],
-        ).createShader(Rect.fromCircle(center: c, radius: r)),
-    );
+    if (!skinned) {
+      canvas.drawCircle(
+        c,
+        r,
+        Paint()
+          ..shader = RadialGradient(
+            colors: const [Color(0xFF161A20), Color(0xFF0D1015)],
+          ).createShader(Rect.fromCircle(center: c, radius: r)),
+      );
+    }
     canvas.drawCircle(
       c,
       r,
@@ -774,7 +860,7 @@ class _StickPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_StickPainter old) => false;
+  bool shouldRepaint(_StickPainter old) => old.skinned != skinned;
 }
 
 /// D-pad: four momentary directions on one dish (button mapping
@@ -785,6 +871,7 @@ class DpadWidget extends StatefulWidget {
     required this.baseButton,
     required this.onButton,
     required this.heldButtons,
+    this.skin,
     this.enabled = true,
   });
 
@@ -794,6 +881,8 @@ class DpadWidget extends StatefulWidget {
   /// Live held button set (for the pressed highlight).
   final Set<int> heldButtons;
 
+  /// Optional photo skin key rendered behind the live d-pad painter.
+  final String? skin;
   final bool enabled;
 
   @override
@@ -838,10 +927,16 @@ class _DpadWidgetState extends State<DpadWidget> {
         onPanUpdate: (d) => _moveTo(d.localPosition),
         onPanEnd: (_) => _release(),
         onPanCancel: _release,
-        child: CustomPaint(
-          painter: _DpadPainter(
-              baseButton: widget.baseButton, held: widget.heldButtons),
-          size: Size.infinite,
+        child: SkinBackdrop(
+          skin: widget.skin,
+          circle: true,
+          child: CustomPaint(
+            painter: _DpadPainter(
+                baseButton: widget.baseButton,
+                held: widget.heldButtons,
+                skinned: widget.skin != null),
+            size: Size.infinite,
+          ),
         ),
       ),
     );
@@ -849,24 +944,33 @@ class _DpadWidgetState extends State<DpadWidget> {
 }
 
 class _DpadPainter extends CustomPainter {
-  _DpadPainter({required this.baseButton, required this.held});
+  _DpadPainter({
+    required this.baseButton,
+    required this.held,
+    this.skinned = false,
+  });
 
   final int baseButton;
   final Set<int> held;
+
+  /// Photo skin behind the dish: the opaque plate fill is skipped.
+  final bool skinned;
 
   @override
   void paint(Canvas canvas, Size size) {
     final c = size.center(Offset.zero);
     final r = math.min(size.width, size.height) / 2 - 3;
     if (r <= 0) return;
-    canvas.drawCircle(
-      c,
-      r,
-      Paint()
-        ..shader = RadialGradient(
-          colors: const [Color(0xFF171B22), Color(0xFF0C0E12)],
-        ).createShader(Rect.fromCircle(center: c, radius: r)),
-    );
+    if (!skinned) {
+      canvas.drawCircle(
+        c,
+        r,
+        Paint()
+          ..shader = RadialGradient(
+            colors: const [Color(0xFF171B22), Color(0xFF0C0E12)],
+          ).createShader(Rect.fromCircle(center: c, radius: r)),
+      );
+    }
     canvas.drawCircle(
         c, r, Paint()..style = PaintingStyle.stroke..strokeWidth = 1.5..color = kLine);
 
@@ -891,7 +995,9 @@ class _DpadPainter extends CustomPainter {
         Paint()
           ..color = active
               ? kAmber.withValues(alpha: 0.30)
-              : const Color(0xFF20242C),
+              : (skinned
+                  ? const Color(0x2420242C)
+                  : const Color(0xFF20242C)),
       );
       canvas.drawPath(
         wedge,
@@ -932,7 +1038,8 @@ class _DpadPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_DpadPainter old) => !setEquals(held, old.held);
+  bool shouldRepaint(_DpadPainter old) =>
+      old.skinned != skinned || !setEquals(held, old.held);
 }
 
 /// Latching toggle switch: tap flips on/off and holds the button down while
@@ -944,6 +1051,7 @@ class ToggleWidget extends StatelessWidget {
     required this.onButton,
     required this.on,
     this.label = '',
+    this.skin,
     this.enabled = true,
   });
 
@@ -954,6 +1062,9 @@ class ToggleWidget extends StatelessWidget {
   final bool on;
 
   final String label;
+
+  /// Optional photo skin key rendered behind the live toggle painter.
+  final String? skin;
   final bool enabled;
 
   @override
@@ -963,9 +1074,14 @@ class ToggleWidget extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () => onButton(!on),
-        child: CustomPaint(
-          painter: _TogglePainter(on: on, label: label),
-          size: Size.infinite,
+        child: SkinBackdrop(
+          skin: skin,
+          radius: 10,
+          child: CustomPaint(
+            painter: _TogglePainter(
+                on: on, label: label, skinned: skin != null),
+            size: Size.infinite,
+          ),
         ),
       ),
     );
@@ -973,21 +1089,45 @@ class ToggleWidget extends StatelessWidget {
 }
 
 class _TogglePainter extends CustomPainter {
-  _TogglePainter({required this.on, required this.label});
+  _TogglePainter({
+    required this.on,
+    required this.label,
+    this.skinned = false,
+  });
 
   final bool on;
   final String label;
 
+  /// Photo skin behind the switch: the photo is the body plate.
+  final bool skinned;
+
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
-    ElementSurface.paint(
-      canvas,
-      rect,
-      10,
-      base: on ? kSurfaceHi : kPlastic,
-      border: on ? kLedGreen.withValues(alpha: 0.7) : kLine,
-    );
+    if (skinned) {
+      // Skin mode: the photo is the body — frame it and tint when on.
+      if (on) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(rect, const Radius.circular(10)),
+          Paint()..color = kLedGreen.withValues(alpha: 0.12),
+        );
+      }
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(10)),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5
+          ..color = on ? kLedGreen.withValues(alpha: 0.7) : kLine,
+      );
+    } else {
+      ElementSurface.paint(
+        canvas,
+        rect,
+        10,
+        base: on ? kSurfaceHi : kPlastic,
+        border: on ? kLedGreen.withValues(alpha: 0.7) : kLine,
+      );
+    }
     // Track + lever on the left half, label on the right.
     final trackRect = Rect.fromCenter(
       center: Offset(rect.height / 2, rect.center.dy),
@@ -1022,7 +1162,8 @@ class _TogglePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_TogglePainter old) => old.on != on || old.label != label;
+  bool shouldRepaint(_TogglePainter old) =>
+      old.on != on || old.label != label || old.skinned != skinned;
 }
 
 /// Fader (slider) bound to throttle or brake: value stays where left
@@ -1034,6 +1175,7 @@ class SliderWidget extends StatefulWidget {
     required this.onValue,
     required this.label,
     required this.color,
+    this.skin,
     this.enabled = true,
   });
 
@@ -1041,6 +1183,9 @@ class SliderWidget extends StatefulWidget {
   final ValueChanged<double> onValue;
   final String label;
   final Color color;
+
+  /// Optional photo skin key rendered behind the live fader painter.
+  final String? skin;
   final bool enabled;
 
   @override
@@ -1056,10 +1201,17 @@ class _SliderWidgetState extends State<SliderWidget> {
         behavior: HitTestBehavior.opaque,
         onPanDown: (d) => _setFrom(d.localPosition),
         onPanUpdate: (d) => _setFrom(d.localPosition),
-        child: CustomPaint(
-          painter: _SliderPainter(
-              value: widget.value, label: widget.label, color: widget.color),
-          size: Size.infinite,
+        child: SkinBackdrop(
+          skin: widget.skin,
+          radius: 10,
+          child: CustomPaint(
+            painter: _SliderPainter(
+                value: widget.value,
+                label: widget.label,
+                color: widget.color,
+                skinned: widget.skin != null),
+            size: Size.infinite,
+          ),
         ),
       ),
     );
@@ -1077,16 +1229,30 @@ class _SliderPainter extends CustomPainter {
     required this.value,
     required this.label,
     required this.color,
+    this.skinned = false,
   }) : super(repaint: value);
 
   final ValueNotifier<double> value;
   final String label;
   final Color color;
 
+  /// Photo skin behind the fader: the photo is the body plate.
+  final bool skinned;
+
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
-    ElementSurface.paint(canvas, rect, 10);
+    if (skinned) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(10)),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5
+          ..color = kLine,
+      );
+    } else {
+      ElementSurface.paint(canvas, rect, 10);
+    }
     final v = value.value.clamp(0.0, 1.0);
     final midY = rect.center.dy;
 
@@ -1142,10 +1308,10 @@ class _SliderPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_SliderPainter old) =>
-      old.label != label || old.color != color;
+      old.label != label || old.color != color || old.skinned != skinned;
 }
 
-/// PRND gear selector — momentary press (150 ms) per RojX, so games that
+/// PRND gear selector — momentary press (150 ms) per chip, so games that
 /// expect single inputs work.
 class PrndWidget extends StatelessWidget {
   const PrndWidget({
@@ -1153,6 +1319,7 @@ class PrndWidget extends StatelessWidget {
     required this.baseButton,
     required this.onButton,
     required this.activeGear,
+    this.skin,
     this.enabled = true,
   });
 
@@ -1161,30 +1328,37 @@ class PrndWidget extends StatelessWidget {
   final ValueChanged<(int, bool)> onButton;
   final int activeGear; // 0..3, -1 none
 
+  /// Optional photo skin key rendered behind the gear chips.
+  final String? skin;
   final bool enabled;
 
   static const _labels = ['P', 'R', 'N', 'D'];
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-      children: [
-        for (var i = 0; i < 4; i++)
-          Expanded(
-            child: _GearChip(
-              label: _labels[i],
-              highlight: i == activeGear,
-              enabled: enabled,
-              onTap: () {
-                onButton((baseButton + i, true));
-                Future.delayed(const Duration(milliseconds: 150), () {
-                  onButton((baseButton + i, false));
-                });
-              },
+    return SkinBackdrop(
+      skin: skin,
+      radius: 10,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        children: [
+          for (var i = 0; i < 4; i++)
+            Expanded(
+              child: _GearChip(
+                label: _labels[i],
+                highlight: i == activeGear,
+                enabled: enabled,
+                translucent: skin != null,
+                onTap: () {
+                  onButton((baseButton + i, true));
+                  Future.delayed(const Duration(milliseconds: 150), () {
+                    onButton((baseButton + i, false));
+                  });
+                },
+              ),
             ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -1195,12 +1369,16 @@ class _GearChip extends StatelessWidget {
     required this.onTap,
     this.highlight = false,
     this.enabled = true,
+    this.translucent = false,
   });
 
   final String label;
   final VoidCallback onTap;
   final bool highlight;
   final bool enabled;
+
+  /// Skin mode: let the photo skin show through the chip body.
+  final bool translucent;
 
   @override
   Widget build(BuildContext context) {
@@ -1213,7 +1391,9 @@ class _GearChip extends StatelessWidget {
           child: Container(
             margin: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
             decoration: BoxDecoration(
-              color: highlight ? kAmber.withValues(alpha: 0.28) : kSurfaceHi,
+              color: highlight
+                  ? kAmber.withValues(alpha: 0.28)
+                  : (translucent ? const Color(0x99141A22) : kSurfaceHi),
               borderRadius: BorderRadius.circular(10),
               border: Border.all(
                   color: highlight ? kAmber : kLine, width: 2),
@@ -1241,6 +1421,7 @@ class ShiftWidget extends StatelessWidget {
     required this.baseButton,
     required this.onButton,
     required this.heldButtons,
+    this.skin,
     this.enabled = true,
   });
 
@@ -1251,6 +1432,8 @@ class ShiftWidget extends StatelessWidget {
   /// Live held set (pressed highlight).
   final Set<int> heldButtons;
 
+  /// Optional photo skin key rendered behind the paddle painters.
+  final String? skin;
   final bool enabled;
 
   @override
@@ -1263,6 +1446,7 @@ class ShiftWidget extends StatelessWidget {
             label: '+',
             pressed: heldButtons.contains(baseButton),
             enabled: enabled,
+            skin: skin,
             onHold: (down) => onButton((baseButton, down)),
           ),
         ),
@@ -1271,6 +1455,7 @@ class ShiftWidget extends StatelessWidget {
             label: '−',
             pressed: heldButtons.contains(baseButton + 1),
             enabled: enabled,
+            skin: skin,
             onHold: (down) => onButton((baseButton + 1, down)),
           ),
         ),
@@ -1285,12 +1470,16 @@ class _Paddle extends StatelessWidget {
     required this.onHold,
     this.pressed = false,
     this.enabled = true,
+    this.skin,
   });
 
   final String label;
   final ValueChanged<bool> onHold;
   final bool pressed;
   final bool enabled;
+
+  /// Optional photo skin key rendered behind the live paddle painter.
+  final String? skin;
 
   @override
   Widget build(BuildContext context) {
@@ -1301,9 +1490,14 @@ class _Paddle extends StatelessWidget {
         onTapDown: (_) => onHold(true),
         onTapUp: (_) => onHold(false),
         onTapCancel: () => onHold(false),
-        child: CustomPaint(
-          painter: _PaddlePainter(label: label, pressed: pressed),
-          size: Size.infinite,
+        child: SkinBackdrop(
+          skin: skin,
+          radius: 14,
+          child: CustomPaint(
+            painter: _PaddlePainter(
+                label: label, pressed: pressed, skinned: skin != null),
+            size: Size.infinite,
+          ),
         ),
       ),
     );
@@ -1311,10 +1505,17 @@ class _Paddle extends StatelessWidget {
 }
 
 class _PaddlePainter extends CustomPainter {
-  _PaddlePainter({required this.label, required this.pressed});
+  _PaddlePainter({
+    required this.label,
+    required this.pressed,
+    this.skinned = false,
+  });
 
   final String label;
   final bool pressed;
+
+  /// Photo skin behind the blade: the blade paints translucent over it.
+  final bool skinned;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1335,7 +1536,9 @@ class _PaddlePainter extends CustomPainter {
           end: Alignment.bottomCenter,
           colors: pressed
               ? [kAmber.withValues(alpha: 0.55), kAmber.withValues(alpha: 0.28)]
-              : const [Color(0xFF3E4656), Color(0xFF272D38)],
+              : skinned
+                  ? const [Color(0x8C3E4656), Color(0x8C272D38)]
+                  : const [Color(0xFF3E4656), Color(0xFF272D38)],
         ).createShader(Offset.zero & size),
     );
     canvas.drawPath(
@@ -1368,7 +1571,7 @@ class _PaddlePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_PaddlePainter old) =>
-      old.label != label || old.pressed != pressed;
+      old.label != label || old.pressed != pressed || old.skinned != skinned;
 }
 
 /// Static mini-preview used by the editor canvas (non-interactive).
