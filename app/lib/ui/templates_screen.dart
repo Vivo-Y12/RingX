@@ -4,11 +4,13 @@
 library;
 
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
 import '../core/engine.dart';
 import '../core/templates.dart';
+import '../phone/element_skins.dart';
 
 class TemplatesScreen extends StatefulWidget {
   const TemplatesScreen({super.key, this.engine});
@@ -89,10 +91,26 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
           ],
         ),
         const SizedBox(height: 8),
-        for (final t in Template.presets())
-          _TemplateCard(template: t, accent: cs.primary),
+        ..._factoryCards(cs.primary),
       ],
     );
+  }
+
+  /// Factory cards, each page preview mapped onto its built-in layout art
+  /// slot (racing Drive, racing Extras, gamepad Pad, truck Cabin, lite
+  /// Drive, in that order).
+  List<Widget> _factoryCards(Color accent) {
+    final cards = <Widget>[];
+    var slot = 0;
+    for (final t in Template.presets()) {
+      cards.add(_TemplateCard(
+        template: t,
+        accent: accent,
+        layoutBase: slot,
+      ));
+      slot += t.pages.length;
+    }
+    return cards;
   }
 }
 
@@ -100,11 +118,16 @@ class _TemplateCard extends StatelessWidget {
   const _TemplateCard({
     required this.template,
     required this.accent,
+    this.layoutBase,
     this.onRemove,
   });
 
   final Template template;
   final Color accent;
+
+  /// First built-in layout-backdrop slot for this template's pages (null
+  /// for custom templates: their previews keep the plain dark canvas).
+  final int? layoutBase;
   final VoidCallback? onRemove;
 
   @override
@@ -118,17 +141,23 @@ class _TemplateCard extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Landscape mini-preview of page 1.
-            ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: SizedBox(
-                width: 220,
-                height: 110,
-                child: CustomPaint(
-                  painter: _PagePreviewPainter(page: pages.first, accent: accent),
-                  size: const Size(220, 110),
-                ),
-              ),
+            // Landscape mini-previews, one per page. Factory templates get
+            // their layout art as a dimmed backdrop behind the element tags.
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < pages.length; i++)
+                  Padding(
+                    padding:
+                        EdgeInsets.only(bottom: i == pages.length - 1 ? 0 : 8),
+                    child: _PagePreview(
+                      page: pages[i],
+                      accent: accent,
+                      backdrop: ElementSkins.layoutBytes(
+                          layoutBase == null ? null : layoutBase! + i),
+                    ),
+                  ),
+              ],
             ),
             const SizedBox(width: 14),
             Expanded(
@@ -187,18 +216,73 @@ class _TemplateCard extends StatelessWidget {
   }
 }
 
+/// One page preview tile: the layout art as a dimmed backdrop (when the
+/// page has one) with the element tags painted on top.
+class _PagePreview extends StatelessWidget {
+  const _PagePreview({
+    required this.page,
+    required this.accent,
+    this.backdrop,
+  });
+
+  final TplPage page;
+  final Color accent;
+  final Uint8List? backdrop;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: SizedBox(
+        width: 220,
+        height: 110,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (backdrop != null)
+              Image.memory(
+                backdrop!,
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+                excludeFromSemantics: true,
+              ),
+            if (backdrop != null)
+              const ColoredBox(color: Color.fromRGBO(8, 10, 14, 0.38)),
+            CustomPaint(
+              painter: _PagePreviewPainter(
+                page: page,
+                accent: accent,
+                withBackdrop: backdrop != null,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Draws one page as colored element tags — amber for axes,
 /// blue for sticks, dark pills for buttons.
 class _PagePreviewPainter extends CustomPainter {
-  _PagePreviewPainter({required this.page, required this.accent});
+  _PagePreviewPainter({
+    required this.page,
+    required this.accent,
+    this.withBackdrop = false,
+  });
 
   final TplPage page;
   final Color accent;
 
+  /// A layout photo shows through: skip the opaque canvas fill.
+  final bool withBackdrop;
+
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawRect(
-        Offset.zero & size, Paint()..color = const Color(0xFF0E1116));
+    if (!withBackdrop) {
+      canvas.drawRect(
+          Offset.zero & size, Paint()..color = const Color(0xFF0E1116));
+    }
     // faint grid
     final grid = Paint()
       ..color = const Color(0x1423262E)
@@ -264,5 +348,5 @@ class _PagePreviewPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_PagePreviewPainter old) =>
-      old.page != page || old.accent != accent;
+      old.page != page || old.accent != accent || old.withBackdrop != withBackdrop;
 }

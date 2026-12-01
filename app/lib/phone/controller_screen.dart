@@ -16,6 +16,7 @@ import '../core/templates.dart';
 import 'calibration_screen.dart';
 import 'design.dart';
 import 'editor_screen.dart';
+import 'element_skins.dart';
 import 'elements.dart';
 import 'input_model.dart';
 import 'phone_app.dart';
@@ -234,6 +235,7 @@ class _ControllerScreenState extends State<ControllerScreen> {
           onGrab: () => inputs.wheelTouched.value = true,
           onRelease: () => inputs.wheelTouched.value = false,
           onAngle: (v) => inputs.angleDeg.value = v,
+          skin: ElementSkins.skinFor(e),
         );
       case ElKind.pedalGas:
         return PedalWidget(
@@ -242,6 +244,7 @@ class _ControllerScreenState extends State<ControllerScreen> {
           label: 'GAS',
           color: kGreen,
           config: _cal.gas,
+          skin: ElementSkins.skinFor(e),
         );
       case ElKind.pedalBrake:
         return PedalWidget(
@@ -250,12 +253,14 @@ class _ControllerScreenState extends State<ControllerScreen> {
           label: 'BRAKE',
           color: kRed,
           config: _cal.brake,
+          skin: ElementSkins.skinFor(e),
         );
       case ElKind.stick:
         final isLeft = e.stickMap == 'left';
         return StickWidget(
           offset: isLeft ? inputs.stickL : inputs.stickR,
           onStick: (o) => (isLeft ? inputs.stickL : inputs.stickR).value = o,
+          skin: ElementSkins.skinFor(e),
         );
       case ElKind.prnd:
         return PrndWidget(
@@ -267,6 +272,7 @@ class _ControllerScreenState extends State<ControllerScreen> {
             }
           },
           activeGear: _activeGear,
+          skin: ElementSkins.skinFor(e),
         );
       case ElKind.shift:
         return ValueListenableBuilder<int>(
@@ -275,6 +281,7 @@ class _ControllerScreenState extends State<ControllerScreen> {
             baseButton: e.button,
             onButton: (b) => _setButton(b.$1, b.$2),
             heldButtons: inputs.buttons,
+            skin: ElementSkins.skinFor(e),
           ),
         );
       case ElKind.dpad:
@@ -284,6 +291,7 @@ class _ControllerScreenState extends State<ControllerScreen> {
             baseButton: e.button,
             onButton: (b) => _setButton(b.$1, b.$2),
             heldButtons: inputs.buttons,
+            skin: ElementSkins.skinFor(e),
           ),
         );
       case ElKind.toggle:
@@ -294,6 +302,7 @@ class _ControllerScreenState extends State<ControllerScreen> {
             on: inputs.buttons.contains(e.button),
             label: e.label,
             onButton: (down) => _setButton(e.button, down),
+            skin: ElementSkins.skinFor(e),
           ),
         );
       case ElKind.slider:
@@ -304,6 +313,7 @@ class _ControllerScreenState extends State<ControllerScreen> {
           onValue: (v) => notifier.value = v,
           label: e.label.isEmpty ? (isBrake ? 'BRK' : 'THR') : e.label,
           color: isBrake ? kRed : kGreen,
+          skin: ElementSkins.skinFor(e),
         );
       case ElKind.button:
         final color = switch (e.label) {
@@ -319,6 +329,7 @@ class _ControllerScreenState extends State<ControllerScreen> {
             label: e.label,
             color: color,
             onPressed: (down) => _setButton(e.button, down),
+            skin: ElementSkins.skinFor(e),
           ),
         );
     }
