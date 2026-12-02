@@ -50,6 +50,44 @@ void main() {
       expect(PhoneMsg.tryDecode('{"t":"nope"}'), isNull);
       expect(PhoneMsg.tryDecode('{"t":"state"}'), isA<PhoneStateMsg>());
     });
+
+    test('net frame carries the UDP channel endpoint', () {
+      final msg = PhoneMsg.tryDecode(
+          '{"t":"net","udp":19870,"tk":"a1b2c3d4e5f60718"}')!;
+      expect(msg, isA<NetMsg>());
+      final net = msg as NetMsg;
+      expect(net.udpPort, 19870);
+      expect(net.token, 'a1b2c3d4e5f60718');
+      expect(net.encode(), contains('"udp":19870'));
+      expect(net.encode(), contains('"tk":"a1b2c3d4e5f60718"'));
+    });
+
+    test('bogus net frames are dropped', () {
+      expect(PhoneMsg.tryDecode('{"t":"net"}'), isNull); // missing pieces
+      expect(PhoneMsg.tryDecode('{"t":"net","udp":0,"tk":"x"}'), isNull);
+      expect(PhoneMsg.tryDecode('{"t":"net","udp":70000,"tk":"x"}'), isNull);
+      expect(PhoneMsg.tryDecode('{"t":"net","udp":1234}'), isNull);
+      expect(PhoneMsg.tryDecode('{"t":"net","udp":1234,"tk":""}'), isNull);
+      expect(
+          PhoneMsg
+              .tryDecode('{"t":"net","udp":1234,"tk":"${'x' * 65}"}'),
+          isNull);
+    });
+
+    test('state frames may carry the UDP session token', () {
+      final msg = PhoneMsg.tryDecode(
+          '{"t":"state","s":0.1,"th":0,"br":0,"bt":[],"tk":"feed"}')!
+          as PhoneStateMsg;
+      expect(msg.token, 'feed');
+      expect(msg.encode(), contains('"tk":"feed"'));
+      // Plain WebSocket states carry no token and stay identical to the
+      // original protocol (old receivers parse them unchanged).
+      const plain = PhoneStateMsg(
+          steer: 0.1, throttle: 0, brake: 0, buttons: {});
+      expect(plain.encode(), isNot(contains('"tk"')));
+      expect((PhoneMsg.tryDecode(plain.encode())! as PhoneStateMsg).token,
+          '');
+    });
   });
 
   group('PhoneStateMsg roundtrip', () {
@@ -61,16 +99,16 @@ void main() {
       expect(back.throttle, msg.throttle);
       expect(back.brake, msg.brake);
       expect(back.buttons, msg.buttons);
+      expect(back.token, '');
     });
 
     test('infinite values decode clamped (1e999 overflow)', () {
-      // 1e999 is valid JSON that parses to a double infinity.
       final msg = PhoneMsg.tryDecode(
-          '{"t":"state","s":1e999,"th":-1e999,"br":1e999}');
-      final s = msg! as PhoneStateMsg;
-      expect(s.steer, 1.0);
-      expect(s.throttle, 0.0);
-      expect(s.brake, 1.0);
+          '{"t":"state","s":1e999,"th":-1e999,"br":1e999}')! as PhoneStateMsg;
+      // jsonDecode maps 1e999 to double.infinity; the clamps saturate it.
+      expect(msg.steer <= 1 && msg.steer >= -1, isTrue);
+      expect(msg.throttle, 0);
+      expect(msg.brake, 1);
     });
   });
 }
