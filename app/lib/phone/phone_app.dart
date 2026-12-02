@@ -59,7 +59,10 @@ class RingXPhoneApp extends StatelessWidget {
   }
 }
 
-/// The controller's live link to the PC.
+/// The controller's live link to the PC. Control traffic (hello, toggle,
+/// templates, mapping state) rides the WebSocket; once the receiver
+/// advertises it, the hot input loop rides a UDP fast channel for the
+/// lowest possible latency.
 class PhoneSession extends ChangeNotifier {
   WebSocket? _ws;
   bool connecting = false;
@@ -69,7 +72,17 @@ class PhoneSession extends ChangeNotifier {
   StreamSubscription? _sub;
   String phoneName = 'Android phone';
 
+  /// UDP fast-input channel to the receiver (null until the receiver
+  /// advertises it via NetMsg and the local socket is up).
+  RawDatagramSocket? _udp;
+  InternetAddress? _udpAddr;
+  int _udpPort = 0;
+  String _udpToken = '';
+
   bool get connected => _ws != null;
+
+  /// True while inputs can ride the UDP fast channel.
+  bool get udpActive => _udp != null && _udpAddr != null && _ws != null;
 
   /// Connects to a `ws://host:port` URL (validated first; the controller
   /// endpoint path is appended). Returns (ok, error).
@@ -103,6 +116,8 @@ class PhoneSession extends ChangeNotifier {
             case TemplateMsg(:final template):
               final t = Template.tryParse(template);
               if (t != null) templatePrefs.addFromPc(t);
+            case NetMsg(:final udpPort, :final token):
+              _openUdp(udpPort, token);
             case HelloMsg():
               break; // receiver-bound
             case PhoneStateMsg():
@@ -134,7 +149,46 @@ class PhoneSession extends ChangeNotifier {
     _sub = null;
     _ws = null;
     mappingEnabled = false;
+    _closeUdp();
     notifyListeners();
+  }
+
+  // ---- UDP fast-input channel -------------------------------------------
+
+  /// Opens the UDP channel to the receiver described by [NetMsg]. The
+  /// receiver's host is taken from the live WebSocket URL.
+  Future<void> _openUdp(int port, String token) async {
+    if (!connected || port < 1 || port > 65535) return;
+    final host = _hostFromUrl(pcUrl);
+    if (host == null) return;
+    try {
+      final addr = InternetAddress.tryParse(host);
+      if (addr == null) return;
+      final udp = await RawDatagramSocket.bind(
+          InternetAddress.anyIPv4, 0);
+      _udp?.close();
+      _udp = udp;
+      _udpAddr = addr;
+      _udpPort = port;
+      _udpToken = token;
+      notifyListeners();
+    } on SocketException {
+      // No UDP available (rare): inputs stay on the WebSocket.
+    }
+  }
+
+  void _closeUdp() {
+    _udp?.close();
+    _udp = null;
+    _udpAddr = null;
+    _udpPort = 0;
+    _udpToken = '';
+  }
+
+  static String? _hostFromUrl(String? url) {
+    if (url == null) return null;
+    final m = RegExp(r'ws://([^:/]+)').firstMatch(url);
+    return m == null ? null : m.group(1);
   }
 
   void send(PhoneMsg msg) {
@@ -147,8 +201,36 @@ class PhoneSession extends ChangeNotifier {
     }
   }
 
-  /// Controller state push, ~20 Hz while driving.
+  /// Controller state push. Rides the UDP fast channel when it is up
+  /// (fire-and-forget, no TCP handshake or head-of-line blocking) and falls
+  /// back to the WebSocket otherwise. Button edges and the drive loop both
+  /// go through here so every input takes the fastest path available.
   void sendState(double steer, double throttle, double brake,
+      Set<int> buttons) {
+    final udp = _udp;
+    final addr = _udpAddr;
+    if (udp != null && addr != null && connected) {
+      final msg = PhoneStateMsg(
+          steer: steer,
+          throttle: throttle,
+          brake: brake,
+          buttons: buttons,
+          token: _udpToken);
+      try {
+        udp.send(utf8.encode(msg.encode()), addr, _udpPort);
+        return;
+      } on SocketException {
+        // UDP write failed once: fall through to the WebSocket path.
+      }
+    }
+    send(PhoneStateMsg(
+        steer: steer, throttle: throttle, brake: brake, buttons: buttons));
+  }
+
+  /// State push that always takes the WebSocket (slow keepalive while the
+  /// UDP channel carries the hot loop — and the only path for receivers
+  /// without UDP).
+  void sendStateWs(double steer, double throttle, double brake,
       Set<int> buttons) {
     send(PhoneStateMsg(
         steer: steer, throttle: throttle, brake: brake, buttons: buttons));

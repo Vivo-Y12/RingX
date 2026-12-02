@@ -8,7 +8,7 @@ library;
 import 'dart:convert';
 
 /// Message kinds on the wire.
-enum PhoneMsgKind { state, toggle, stat, hello, tpl }
+enum PhoneMsgKind { state, toggle, stat, hello, tpl, net }
 
 /// One decoded controller frame.
 sealed class PhoneMsg {
@@ -37,6 +37,7 @@ sealed class PhoneMsg {
       'stat' => StatMsg.fromJson(json),
       'hello' => HelloMsg.fromJson(json),
       'tpl' => TemplateMsg.fromJson(json),
+      'net' => NetMsg.fromJson(json),
       _ => null,
     };
   }
@@ -55,6 +56,7 @@ final class PhoneStateMsg extends PhoneMsg {
     required this.throttle,
     required this.brake,
     required this.buttons,
+    this.token = '',
   });
 
   /// Steering: -1 full left .. +1 full right.
@@ -69,6 +71,11 @@ final class PhoneStateMsg extends PhoneMsg {
   /// vJoy button numbers currently pressed (1..128).
   final Set<int> buttons;
 
+  /// Session token when this state travels over the UDP fast channel
+  /// (empty on the WebSocket path, where the connection itself is the
+  /// credential).
+  final String token;
+
   @override
   PhoneMsgKind get kind => PhoneMsgKind.state;
 
@@ -79,6 +86,7 @@ final class PhoneStateMsg extends PhoneMsg {
         'th': throttle,
         'br': brake,
         'bt': buttons.toList()..sort(),
+        if (token.isNotEmpty) 'tk': token,
       };
 
   static PhoneStateMsg fromJson(Map<String, dynamic> json) {
@@ -88,11 +96,13 @@ final class PhoneStateMsg extends PhoneMsg {
         for (final b in raw)
           if (b is num && b.toInt() >= 1 && b.toInt() <= 128) b.toInt(),
     };
+    final tk = json['tk'];
     return PhoneStateMsg(
       steer: _clamp(json['s'], -1.0, 1.0),
       throttle: _clamp(json['th'], 0.0, 1.0),
       brake: _clamp(json['br'], 0.0, 1.0),
       buttons: buttons,
+      token: tk is String ? tk : '',
     );
   }
 }
@@ -164,5 +174,35 @@ final class TemplateMsg extends PhoneMsg {
     final tpl = json['tpl'];
     if (tpl is! Map) return null;
     return TemplateMsg(Map<String, dynamic>.from(tpl));
+  }
+}
+
+/// PC -> phone right after pairing: the UDP fast-input channel endpoint.
+/// State frames sent to this UDP port must carry [token]; the receiver
+/// ignores every datagram whose token does not match. Phones that ignore
+/// this message simply keep sending state over the WebSocket.
+final class NetMsg extends PhoneMsg {
+  const NetMsg({required this.udpPort, required this.token});
+
+  /// UDP port on the receiver (same number as the WebSocket/HTTP port).
+  final int udpPort;
+
+  /// Per-session token that authenticates UDP state frames.
+  final String token;
+
+  @override
+  PhoneMsgKind get kind => PhoneMsgKind.net;
+
+  @override
+  Map<String, dynamic> toJson() => {'t': 'net', 'udp': udpPort, 'tk': token};
+
+  static NetMsg? fromJson(Map<String, dynamic> json) {
+    final port = json['udp'];
+    final tk = json['tk'];
+    if (port is! num || port.toInt() < 1 || port.toInt() > 65535) {
+      return null;
+    }
+    if (tk is! String || tk.isEmpty || tk.length > 64) return null;
+    return NetMsg(udpPort: port.toInt(), token: tk);
   }
 }

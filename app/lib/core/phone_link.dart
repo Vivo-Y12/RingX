@@ -7,7 +7,9 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'phone_proto.dart';
 
@@ -22,6 +24,15 @@ class PhoneLink {
   WebSocket? _client;
   StreamSubscription? _httpSub;
   StreamSubscription? _clientSub;
+
+  /// UDP fast-input channel: same port number as the HTTP/WS server.
+  RawDatagramSocket? _udp;
+  StreamSubscription? _udpSub;
+
+  /// Token the paired phone must carry in its UDP state frames. Rotates
+  /// whenever a new WebSocket session attaches, so stale datagrams from an
+  /// earlier session are ignored.
+  String _udpToken = '';
 
   int? port;
   String phoneName = 'Phone';
@@ -38,7 +49,8 @@ class PhoneLink {
   bool get running => _http != null;
   bool get connected => _client != null;
 
-  /// Binds [port] (falling back to +1..+20 like the Python server).
+  /// Binds [port] (falling back to +1..+20 like the Python server) and a
+  /// UDP fast-input socket on the same port number.
   /// Returns (ok, error).
   Future<(bool, String?)> start(int port) async {
     if (running) return (true, null);
@@ -58,7 +70,45 @@ class PhoneLink {
     _http = server;
     this.port = server.port;
     _httpSub = server.listen(_onRequest, onError: (_) {});
+    // The UDP input channel is best-effort: without it the phone keeps
+    // sending state over the WebSocket (old receivers did exactly that).
+    try {
+      _udp = await RawDatagramSocket.bind(
+          InternetAddress.anyIPv4, server.port,
+          reuseAddress: false);
+      _udpSub = _udp!.listen(_onDatagram, onError: (_) {});
+    } on SocketException {
+      _udp = null; // port busy on UDP (rare): WS-only operation
+    }
     return (true, null);
+  }
+
+  /// The UDP fast-input port, when the channel is up (same number as the
+  /// HTTP/WS port).
+  int? get udpPort => _udp == null ? null : port;
+
+  void _onDatagram(RawSocketEvent event) {
+    final udp = _udp;
+    if (udp == null || event != RawSocketEvent.read) return;
+    final datagram = udp.receive();
+    if (datagram == null) return;
+    if (datagram.data.length > 4096) return; // junk guard (python parity)
+    final msg = PhoneMsg.tryDecode(
+        utf8.decode(datagram.data, allowMalformed: true));
+    if (msg is PhoneStateMsg && msg.token == _udpToken) {
+      // Only a matching, current-session token routes into the pipeline.
+      _events.add(msg);
+    }
+    // Everything else (other types, wrong/absent token) is dropped — UDP
+    // carries state frames only; control stays on the WebSocket.
+  }
+
+  /// Random per-session token for the UDP channel.
+  static String _newToken() {
+    const chars = '0123456789abcdef';
+    final rng = math.Random.secure();
+    return String.fromCharCodes(
+        List.generate(16, (_) => chars.codeUnitAt(rng.nextInt(16))));
   }
 
   Future<void> stop() async {
@@ -75,6 +125,16 @@ class PhoneLink {
     }
     await _httpSub?.cancel();
     _httpSub = null;
+    await _udpSub?.cancel();
+    _udpSub = null;
+    final udp = _udp;
+    _udp = null;
+    _udpToken = '';
+    try {
+      udp?.close();
+    } on SocketException {
+      // port already gone
+    }
     final http = _http;
     _http = null;
     port = null;
@@ -162,6 +222,13 @@ class PhoneLink {
     _client = ws;
     // Detect dead phones quickly: server-side pings every 5 s.
     ws.pingInterval = const Duration(seconds: 5);
+    // Rotate the UDP session token and tell the phone the fast channel.
+    // Phones without UDP support ignore this and stay on the WebSocket.
+    _udpToken = _newToken();
+    final udpPort = this.udpPort;
+    if (udpPort != null) {
+      send(NetMsg(udpPort: udpPort, token: _udpToken));
+    }
     _clientSub = ws.listen(
       (data) {
         if (data is String) {
@@ -189,6 +256,7 @@ class PhoneLink {
     _clientSub?.cancel();
     _clientSub = null;
     _client = null;
+    _udpToken = ''; // stale UDP frames from the old session stop counting
     phoneName = 'Phone';
     _clientChanges.add(false);
   }
