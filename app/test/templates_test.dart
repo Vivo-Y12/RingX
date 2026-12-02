@@ -87,7 +87,7 @@ void main() {
           {
             'name': 'p$i',
             'elements': [
-              for (var j = 0; j < 40; j++) {'kind': 'button'},
+              for (var j = 0; j < 80; j++) {'kind': 'button'},
             ],
           },
       ];
@@ -210,15 +210,60 @@ void main() {
       expect(t.elements.any((e) => e.kind == ElKind.toggle), isTrue);
     });
 
+    test('truck cabin has the range + splitter rockers', () {
+      final t = Template.truck().pages.first;
+      final rockers = t.elements.where((e) => e.kind == ElKind.rocker);
+      expect(rockers.length, 2);
+      expect(rockers.any((e) => e.label == 'RANGE' && e.rot == 0), isTrue,
+          reason: 'vertical gear shifter');
+      expect(rockers.any((e) => e.label == 'SPLIT' && e.rot == 90), isTrue,
+          reason: 'horizontal gear shifter');
+    });
+
+    test('truck switch panel covers the full claim list', () {
+      final panel = Template.truck().pages[1];
+      expect(panel.name, 'Switches');
+      final labels = {for (final e in panel.elements) e.label};
+      // Drivetrain + differential.
+      for (final l in ['AWD', '4x4', 'DIFF C', 'DIFF F', 'DIFF R']) {
+        expect(labels.contains(l), isTrue, reason: 'missing $l');
+      }
+      // Driving aids.
+      for (final l in ['CRUISE', 'TRAC', 'HSA']) {
+        expect(labels.contains(l), isTrue, reason: 'missing $l');
+      }
+      // Lights + horn + truck specifics.
+      for (final l in
+          ['LIFT AX', 'IGN', 'HIGH BM', 'FOG', 'SIG L', 'SIG R', 'HORN']) {
+        expect(labels.contains(l), isTrue, reason: 'missing $l');
+      }
+      // Everything on the panel is bound to a unique switch/button.
+      expect(panel.elements.every((e) => e.button >= 1 && e.button <= 125),
+          isTrue);
+    });
+
+    test('gamepad shoulders page has PS5/Xbox triggers', () {
+      final page = Template.gamepad().pages[1];
+      expect(page.name, 'Shoulders');
+      final labels = {for (final e in page.elements) e.label};
+      for (final l in ['L1', 'R1', 'L2', 'R2', 'L3', 'R3', 'VIEW', 'START']) {
+        expect(labels.contains(l), isTrue, reason: 'missing $l');
+      }
+    });
+
     test('all preset buttons are unique per multi-button element', () {
       for (final t in Template.presets()) {
         for (final p in t.pages) {
-          // Only elements that actually emit buttons participate.
           final used = <int>{};
           for (final e in p.elements) {
+            // Only elements that actually emit buttons participate, and the
+            // count matches what the widget really sends: paddles are
+            // button/button+1 (up/down), rockers button/button+1 (up/down),
+            // d-pads and PRND four each.
             final emits = switch (e.kind) {
               ElKind.prnd => 4,
-              ElKind.shift || ElKind.dpad => 4,
+              ElKind.dpad => 4,
+              ElKind.shift || ElKind.rocker => 2,
               ElKind.button || ElKind.toggle => 1,
               _ => 0,
             };

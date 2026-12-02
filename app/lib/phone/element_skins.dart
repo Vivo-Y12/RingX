@@ -51,12 +51,15 @@ const Map<ElKind, List<String>> _skinGroups = <ElKind, List<String>>{
 
 /// Page-backdrop order, one entry per built-in template page in
 /// [Template.presets] order: racing Drive, racing Extras, gamepad Pad,
-/// truck Cabin, lite Drive.
-const List<String> _pageLayouts = <String>[
+/// gamepad Shoulders, truck Cabin, truck Switches, lite Drive. Pages without
+/// dedicated art render the plain dark canvas (null).
+const List<String?> _pageLayouts = <String?>[
   'layout-racing-drive',
   'layout-racing-extras',
   'layout-gamepad',
+  null, // gamepad Shoulders
   'layout-truck',
+  null, // truck Switches
   'layout-lite',
 ];
 
