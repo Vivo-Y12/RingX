@@ -23,6 +23,10 @@ class ControllerInputs {
   final ValueNotifier<double> sliderGas = ValueNotifier(0);
   final ValueNotifier<double> sliderBrake = ValueNotifier(0);
 
+  /// Gyroscope pedals: vertical tilt gas/brake (steer_config.TiltPedalConfig).
+  final ValueNotifier<double> tiltGas = ValueNotifier(0);
+  final ValueNotifier<double> tiltBrake = ValueNotifier(0);
+
   final ValueNotifier<Offset> stickL = ValueNotifier(Offset.zero);
   final ValueNotifier<Offset> stickR = ValueNotifier(Offset.zero);
 
@@ -50,6 +54,8 @@ class ControllerInputs {
     brake.dispose();
     sliderGas.dispose();
     sliderBrake.dispose();
+    tiltGas.dispose();
+    tiltBrake.dispose();
     stickL.dispose();
     stickR.dispose();
     buttonsVersion.dispose();

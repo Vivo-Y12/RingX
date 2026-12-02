@@ -5,7 +5,7 @@
 /// deadzone, center offset, invert and smoothing all live here so they are
 /// identical everywhere (wheel, calibration screen, tests).
 ///
-/// Pedals and tilt have their own smaller configs. All three persist as one
+/// Pedals and tilt have their own smaller configs. All of them persist as one
 /// JSON blob in SharedPreferences via [CalibrationStore].
 library;
 
@@ -46,8 +46,9 @@ class SteerConfig {
     this.haptics = true,
   });
 
-  /// Wheel rotation from center to full lock, 90..450 degrees. 240 gives
-  /// about two-thirds of a turn rim-to-rim, matching common game defaults.
+  /// Wheel rotation from center to full lock, 90..900 degrees. 240 gives
+  /// about two-thirds of a turn rim-to-rim, matching common game defaults;
+  /// up to 900 suits full-size truck/sim wheels (2.5 turns lock to lock).
   final double maxAngleDeg;
 
   /// Output gain 0.3..3.0. Above 1 the wheel reaches full lock before the
@@ -120,7 +121,7 @@ class SteerConfig {
       };
 
   static SteerConfig fromJson(Map<String, dynamic> json) => SteerConfig(
-        maxAngleDeg: _d(json['maxAngle'], 90, 450, 240),
+        maxAngleDeg: _d(json['maxAngle'], 90, 900, 240),
         sensitivity: _d(json['sens'], 0.3, 3.0, 1.0),
         deadzoneDeg: _d(json['dead'], 0, 15, 0),
         centerOffsetDeg: _d(json['center'], -15, 15, 0),
@@ -260,8 +261,71 @@ class TiltConfig {
       );
 }
 
+/// Vertical tilt (accelerometer y) pedal calibration: tilt the phone's
+/// top edge up for gas, down for brake — like real tilt pedal games.
+class TiltPedalConfig {
+  const TiltPedalConfig({
+    this.rangeDeg = 30,
+    this.sensitivity = 1.0,
+    this.invert = false,
+    this.smoothingMs = 80,
+  });
+
+  /// Device tilt (degrees) for full gas / full brake, 15..60.
+  final double rangeDeg;
+
+  /// Gain on the normalized value 0.5..2.5.
+  final double sensitivity;
+
+  /// Swap gas and brake directions.
+  final bool invert;
+
+  final int smoothingMs;
+
+  static const TiltPedalConfig defaults = TiltPedalConfig();
+
+  TiltPedalConfig copyWith({
+    double? rangeDeg,
+    double? sensitivity,
+    bool? invert,
+    int? smoothingMs,
+  }) =>
+      TiltPedalConfig(
+        rangeDeg: rangeDeg ?? this.rangeDeg,
+        sensitivity: sensitivity ?? this.sensitivity,
+        invert: invert ?? this.invert,
+        smoothingMs: smoothingMs ?? this.smoothingMs,
+      );
+
+  /// Raw accelerometer y (m/s^2) with its calibrated zero level ->
+  /// (gas, brake), each 0..1. Positive tilt = gas, negative = brake
+  /// (flipped by [invert]); only one pedal is ever active, like real feet.
+  (double, double) apply(double rawY, double zeroY) {
+    var v = tiltToValue(rawY, zeroY, rangeDeg) * sensitivity;
+    if (invert) v = -v;
+    final gas = v > 0 ? v.clamp(0.0, 1.0) : 0.0;
+    final brake = v < 0 ? (-v).clamp(0.0, 1.0) : 0.0;
+    return (gas, brake);
+  }
+
+  Map<String, dynamic> toJson() => {
+        'sens': sensitivity,
+        'invert': invert,
+        'smooth': smoothingMs,
+        'range': rangeDeg,
+      };
+
+  static TiltPedalConfig fromJson(Map<String, dynamic> json) =>
+      TiltPedalConfig(
+        sensitivity: _d(json['sens'], 0.5, 2.5, 1.0),
+        invert: json['invert'] == true,
+        smoothingMs: _i(json['smooth'], 0, 200, 80),
+        rangeDeg: _d(json['range'], 15, 60, 30),
+      );
+}
+
 /// Degrees of tilt for full lock helper: 9.81 * sin(range) is the gravity
-/// component on the x axis at [range] degrees.
+/// component on the axis at [range] degrees.
 double tiltToValue(double rawX, double zeroX, double rangeDeg) {
   final span = 9.81 * math.sin(rangeDeg * math.pi / 180);
   if (span <= 0) return 0;
@@ -301,7 +365,7 @@ class WheelMath {
     if (range <= 0) return 0;
     // Rescale so the deadzone edge maps to 0 and full lock to 1.
     final m =
-        ((a.abs() - dead) / (range - dead).clamp(0.001, 450)).clamp(0.0, 1.0);
+        ((a.abs() - dead) / (range - dead).clamp(0.001, 900)).clamp(0.0, 1.0);
     var v = cfg.curve.apply(m) * cfg.sensitivity;
     if (v > 1) v = 1;
     if (cfg.invert) v = -v;
@@ -365,24 +429,28 @@ class Calibration {
     this.gas = PedalConfig.defaults,
     this.brake = PedalConfig.defaults,
     this.tilt = TiltConfig.defaults,
+    this.tiltPedal = TiltPedalConfig.defaults,
   });
 
   final SteerConfig steer;
   final PedalConfig gas;
   final PedalConfig brake;
   final TiltConfig tilt;
+  final TiltPedalConfig tiltPedal;
 
   Calibration copyWith({
     SteerConfig? steer,
     PedalConfig? gas,
     PedalConfig? brake,
     TiltConfig? tilt,
+    TiltPedalConfig? tiltPedal,
   }) =>
       Calibration(
         steer: steer ?? this.steer,
         gas: gas ?? this.gas,
         brake: brake ?? this.brake,
         tilt: tilt ?? this.tilt,
+        tiltPedal: tiltPedal ?? this.tiltPedal,
       );
 
   Map<String, dynamic> toJson() => {
@@ -391,15 +459,20 @@ class Calibration {
         'gas': gas.toJson(),
         'brake': brake.toJson(),
         'tilt': tilt.toJson(),
+        'tiltPedal': tiltPedal.toJson(),
       };
 
   static Calibration fromJson(Map<String, dynamic> json) {
-    final s = json['steer'], g = json['gas'], b = json['brake'], t = json['tilt'];
+    final s = json['steer'], g = json['gas'], b = json['brake'],
+        t = json['tilt'], tp = json['tiltPedal'];
     return Calibration(
       steer: s is Map ? SteerConfig.fromJson(Map<String, dynamic>.from(s)) : SteerConfig.defaults,
       gas: g is Map ? PedalConfig.fromJson(Map<String, dynamic>.from(g)) : PedalConfig.defaults,
       brake: b is Map ? PedalConfig.fromJson(Map<String, dynamic>.from(b)) : PedalConfig.defaults,
       tilt: t is Map ? TiltConfig.fromJson(Map<String, dynamic>.from(t)) : TiltConfig.defaults,
+      tiltPedal: tp is Map
+          ? TiltPedalConfig.fromJson(Map<String, dynamic>.from(tp))
+          : TiltPedalConfig.defaults,
     );
   }
 

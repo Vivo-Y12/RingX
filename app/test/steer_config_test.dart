@@ -73,6 +73,16 @@ void main() {
       expect(WheelMath.angleToValue(120, cfg), closeTo(0.5, 1e-6));
     });
 
+    test('900-degree truck range maps full lock correctly', () {
+      const cfg = SteerConfig(maxAngleDeg: 900, curve: WheelCurve.linear);
+      expect(WheelMath.angleToValue(0, cfg), 0);
+      expect(WheelMath.angleToValue(900, cfg), 1);
+      expect(WheelMath.angleToValue(-900, cfg), -1);
+      expect(WheelMath.angleToValue(450, cfg), closeTo(0.5, 1e-6));
+      expect(WheelMath.dragWheel(0, 0, [90, 180, 270, 360, 450, 540, 630,
+            720, 810, 900 - 0.001], 900), closeTo(900, 0.01));
+    });
+
     test('deadzone reads as zero inside the band', () {
       const cfg = SteerConfig(maxAngleDeg: 240, deadzoneDeg: 10);
       expect(WheelMath.angleToValue(5, cfg), 0);
@@ -218,6 +228,39 @@ void main() {
     });
   });
 
+  group('TiltPedalConfig', () {
+    test('30 degrees of up-tilt is full gas, down-tilt is full brake', () {
+      const cfg = TiltPedalConfig(rangeDeg: 30, sensitivity: 1.0);
+      final span = 9.81 * 0.5; // sin(30°)
+      final (gasUp, brakeUp) = cfg.apply(span, 0);
+      final (gasDown, brakeDown) = cfg.apply(-span, 0);
+      expect(gasUp, closeTo(1.0, 0.01));
+      expect(brakeUp, 0);
+      expect(gasDown, 0);
+      expect(brakeDown, closeTo(1.0, 0.01));
+    });
+
+    test('never gas and brake together', () {
+      const cfg = TiltPedalConfig(rangeDeg: 30, sensitivity: 2.5);
+      for (final raw in <double>[-9, -4, -0.1, 0, 0.1, 4, 9]) {
+        final (gas, brake) = cfg.apply(raw, 0);
+        expect(gas == 0 || brake == 0, isTrue,
+            reason: 'raw=$raw gas=$gas brake=$brake');
+      }
+    });
+
+    test('zero level cancels a resting tilt and invert swaps', () {
+      const cfg = TiltPedalConfig(rangeDeg: 30, sensitivity: 1.0);
+      final (gas, brake) = cfg.apply(2.5, 2.5);
+      expect(gas, 0);
+      expect(brake, 0);
+      const flipped = TiltPedalConfig(rangeDeg: 30, invert: true);
+      final (gas2, brake2) = flipped.apply(5, 0);
+      expect(gas2, 0);
+      expect(brake2, greaterThan(0));
+    });
+  });
+
   group('Calibration JSON', () {
     test('roundtrip', () {
       const cal = Calibration(
@@ -225,6 +268,7 @@ void main() {
         gas: PedalConfig(minRange: 0.1),
         brake: PedalConfig(sensitivity: 0.8),
         tilt: TiltConfig(rangeDeg: 50, invert: true),
+        tiltPedal: TiltPedalConfig(rangeDeg: 25, sensitivity: 1.2, invert: true),
       );
       final back = Calibration.fromJson(cal.toJson());
       expect(back.steer.maxAngleDeg, 450);
@@ -234,15 +278,19 @@ void main() {
       expect(back.brake.sensitivity, 0.8);
       expect(back.tilt.rangeDeg, 50);
       expect(back.tilt.invert, isTrue);
+      expect(back.tiltPedal.rangeDeg, 25);
+      expect(back.tiltPedal.sensitivity, 1.2);
+      expect(back.tiltPedal.invert, isTrue);
     });
 
     test('hostile json falls back to defaults', () {
       final cal = Calibration.fromJson({
         'steer': {'maxAngle': 99999, 'sens': -5, 'curve': 'bogus'},
       });
-      expect(cal.steer.maxAngleDeg, 450);
+      expect(cal.steer.maxAngleDeg, 900);
       expect(cal.steer.sensitivity, 0.3);
       expect(cal.steer.curve, WheelCurve.smooth);
+      expect(cal.tiltPedal, TiltPedalConfig.defaults);
     });
 
     test('tryParse survives junk', () {
