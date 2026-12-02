@@ -37,14 +37,20 @@ class _ControllerScreenState extends State<ControllerScreen> {
 
   Calibration _cal = const Calibration();
   bool _tiltOn = false;
+  bool _pedalsOn = false;
   double _tiltZero = 0;
   double _tiltRawX = 0;
   double _tiltFiltered = 0;
   double _tiltSteer = 0;
+  double _pedalZero = 0;
+  double _pedalRawY = 0;
+  double _pedalFiltered = 0;
   StreamSubscription<AccelerometerEvent>? _tiltSub;
 
   Timer? _sendTimer;
   int _lastTickMs = 0;
+  int _tickCount = 0;
+  int _sendPeriodMs = 20;
 
   @override
   void initState() {
@@ -57,8 +63,16 @@ class _ControllerScreenState extends State<ControllerScreen> {
     ]);
     phoneSession.addListener(_onSession);
     _lastTickMs = DateTime.now().millisecondsSinceEpoch;
+    _restartSendTimer();
+  }
+
+  /// Send cadence: 20 ms on the WebSocket, 10 ms (100 Hz) once the UDP
+  /// fast channel is up — button edges still go out immediately on top.
+  void _restartSendTimer() {
+    _sendPeriodMs = phoneSession.udpActive ? 10 : 20;
+    _sendTimer?.cancel();
     _sendTimer =
-        Timer.periodic(const Duration(milliseconds: 20), (_) => _send());
+        Timer.periodic(Duration(milliseconds: _sendPeriodMs), (_) => _send());
   }
 
   @override
@@ -74,7 +88,12 @@ class _ControllerScreenState extends State<ControllerScreen> {
   void _onSession() {
     if (!phoneSession.connected && mounted) {
       Navigator.of(context).pop();
+      return;
     }
+    // Cadence follows the channel: faster ticks once UDP is carrying the
+    // hot loop, back to 20 ms when only the WebSocket is available.
+    final wanted = phoneSession.udpActive ? 10 : 20;
+    if (wanted != _sendPeriodMs) _restartSendTimer();
   }
 
   // ---- aggregation ---------------------------------------------------------
@@ -103,14 +122,24 @@ class _ControllerScreenState extends State<ControllerScreen> {
     final steer =
         (wheel + _tiltSteer + inputs.stickL.value.dx + inputs.stickR.value.dx)
             .clamp(-1.0, 1.0);
-    final thr = _max4(inputs.gas.value, inputs.sliderGas.value,
-            _up(inputs.stickL.value), _up(inputs.stickR.value))
+    final thr = _max5(inputs.gas.value, inputs.sliderGas.value,
+            inputs.tiltGas.value, _up(inputs.stickL.value),
+            _up(inputs.stickR.value))
         .clamp(0.0, 1.0);
-    final brk = _max4(inputs.brake.value, inputs.sliderBrake.value,
-            _down(inputs.stickL.value), _down(inputs.stickR.value))
+    final brk = _max5(inputs.brake.value, inputs.sliderBrake.value,
+            inputs.tiltBrake.value, _down(inputs.stickL.value),
+            _down(inputs.stickR.value))
         .clamp(0.0, 1.0);
     _lastSteerSent = steer;
-    phoneSession.sendState(steer, thr, brk, inputs.buttons);
+    _tickCount++;
+    if (phoneSession.udpActive && _tickCount % 25 != 0) {
+      // Hot loop: fire-and-forget UDP. Every 25th tick (~250 ms) one frame
+      // still rides the WebSocket, keeping the fallback path warm in case
+      // UDP is silently blocked.
+      phoneSession.sendState(steer, thr, brk, inputs.buttons);
+    } else {
+      phoneSession.sendStateWs(steer, thr, brk, inputs.buttons);
+    }
   }
 
   double _lastWheelValue = 0;
@@ -126,6 +155,12 @@ class _ControllerScreenState extends State<ControllerScreen> {
     return m;
   }
 
+  static double _max5(double a, double b, double c, double d, double e) {
+    var m = _max4(a, b, c, d);
+    if (e > m) m = e;
+    return m;
+  }
+
   void _setButton(int btn, bool down) {
     inputs.setButton(btn, down);
     // Button edges go out immediately — no 50 ms quantization on taps.
@@ -137,24 +172,58 @@ class _ControllerScreenState extends State<ControllerScreen> {
 
   // ---- tilt ----------------------------------------------------------------
 
-  void _toggleTilt(bool on) {
+  /// One accelerometer subscription serves both tilt steering (x axis) and
+  /// gyro pedals (y axis); it runs only while at least one is enabled.
+  void _ensureSensor() {
     _tiltSub?.cancel();
     _tiltSub = null;
     _tiltSteer = 0;
     _tiltFiltered = 0;
-    if (on) {
+    _pedalFiltered = 0;
+    inputs.tiltGas.value = 0;
+    inputs.tiltBrake.value = 0;
+    if (_tiltOn) {
       _tiltZero = _tiltRawX; // recalibrate on enable
+    }
+    if (_pedalsOn) {
+      _pedalZero = _pedalRawY;
+    }
+    if (_tiltOn || _pedalsOn) {
       _tiltSub = accelerometerEventStream().listen((e) {
         _tiltRawX = e.x;
-        final cfg = _cal.tilt;
-        _tiltFiltered = cfg.smoothingMs > 0
-            ? WheelMath.smoothStep(
-                _tiltFiltered, e.x, 20, cfg.smoothingMs)
-            : e.x;
-        _tiltSteer = cfg.apply(_tiltFiltered, _tiltZero);
+        _pedalRawY = e.y;
+        if (_tiltOn) {
+          final cfg = _cal.tilt;
+          _tiltFiltered = cfg.smoothingMs > 0
+              ? WheelMath.smoothStep(
+                  _tiltFiltered, e.x, 20, cfg.smoothingMs)
+              : e.x;
+          _tiltSteer = cfg.apply(_tiltFiltered, _tiltZero);
+        }
+        if (_pedalsOn) {
+          final cfg = _cal.tiltPedal;
+          _pedalFiltered = cfg.smoothingMs > 0
+              ? WheelMath.smoothStep(
+                  _pedalFiltered, e.y, 20, cfg.smoothingMs)
+              : e.y;
+          final (gas, brake) = cfg.apply(_pedalFiltered, _pedalZero);
+          inputs.tiltGas.value = gas;
+          inputs.tiltBrake.value = brake;
+        }
       });
     }
-    setState(() => _tiltOn = on);
+  }
+
+  void _toggleTilt(bool on) {
+    _tiltOn = on;
+    _ensureSensor();
+    setState(() {});
+  }
+
+  void _togglePedals(bool on) {
+    _pedalsOn = on;
+    _ensureSensor();
+    setState(() {});
   }
 
   // ---- UI ------------------------------------------------------------------
@@ -305,6 +374,17 @@ class _ControllerScreenState extends State<ControllerScreen> {
             skin: ElementSkins.skinFor(e),
           ),
         );
+      case ElKind.rocker:
+        return ValueListenableBuilder<int>(
+          valueListenable: inputs.buttonsVersion,
+          builder: (_, __, ___) => RockerWidget(
+            baseButton: e.button,
+            onButton: (b) => _setButton(b.$1, b.$2),
+            heldButtons: inputs.buttons,
+            label: e.label,
+            skin: ElementSkins.skinFor(e),
+          ),
+        );
       case ElKind.slider:
         final isBrake = e.axis == 'brake';
         final notifier = isBrake ? inputs.sliderBrake : inputs.sliderGas;
@@ -350,6 +430,10 @@ class _ControllerScreenState extends State<ControllerScreen> {
                 trailing: Switch(value: _tiltOn, onChanged: _toggleTilt)),
             _menuTile(Icons.straighten, 'Re-center tilt',
                 onTap: () => _tiltZero = _tiltRawX),
+            _menuTile(Icons.upgrade, 'Gyro pedals (tilt = gas/brake)',
+                trailing: Switch(value: _pedalsOn, onChanged: _togglePedals)),
+            _menuTile(Icons.vertical_align_center, 'Re-center pedals',
+                onTap: () => _pedalZero = _pedalRawY),
             const Divider(color: kLine),
             _menuTile(Icons.tune, 'Calibration & steering setup',
                 onTap: () => Navigator.of(sheet).pop('cal')),
