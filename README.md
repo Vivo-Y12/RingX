@@ -37,12 +37,9 @@ in the cloud. Get the results:
 3. Download:
    - `RingX-setup-windows` — one-click installer (`RingX-Setup-0.3.0.exe`),
      with an optional bundled vJoy driver install
-   - `RingX-app-windows` — the built Flutter receiver (`ringx.exe` + runtime files)
    - `RingX-controller-android` — the phone controller APK (install it on any
      Android 7+ phone; signed with a CI-generated key, so sideload "unknown
      sources" once)
-   - `RingX-portable` — the portable edition, ready to run, with the official
-     vJoy driver and SDK DLL already bundled
 
 Artifacts expire after 90 days — just re-run the workflow to refresh them.
 
@@ -61,7 +58,7 @@ Artifacts expire after 90 days — just re-run the workflow to refresh them.
 | | |
 |---|---|
 | OS | Windows 10 / 11 (x64) |
-| Driver | [vJoy 2.1.9+](https://github.com/jshafer817/vJoy/releases) — bundled inside the `RingX-setup-windows` and `RingX-portable` artifacts; otherwise download and run it once, then reboot |
+| Driver | [vJoy 2.1.9+](https://github.com/jshafer817/vJoy/releases) — bundled inside the `RingX-setup-windows` installer; otherwise download and run it once, then reboot |
 | vJoy device | Device 1 with X/Y/Z axes (the default) |
 
 RingX picks the axis each game expects: steering → X (fallback RX), throttle →
@@ -70,7 +67,7 @@ on the dashboard.
 
 > The 11.5 MB driver installer and the vJoy SDK DLL are **not stored in git**.
 > CI downloads the official vJoy 2.1.9.1 release (pinned URL, SHA-256-verified)
-> and bundles it into the artifacts. The portable edition also finds the DLL
+> and bundles it into the installer. The portable edition finds the DLL
 > automatically in the installed vJoy directory, so a repo clone works too.
 
 ## Receiver app — build & run
@@ -170,7 +167,7 @@ RingX/
 │   ├── ringx_app/       engine, shaper, hook, ws server, phone.html
 │   └── tests/           80-check self-test suite
 ├── installer/           RingX.iss — Inno Setup installer script
-└── .github/workflows/   CI: tests + Windows exe + installer + Android APK + portable zip
+└── .github/workflows/   CI: tests + Windows installer + Android APK
 ```
 
 ## License
