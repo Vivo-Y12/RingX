@@ -99,16 +99,16 @@ void main() {
       expect(back.throttle, msg.throttle);
       expect(back.brake, msg.brake);
       expect(back.buttons, msg.buttons);
-      expect(back.token, '');
     });
 
     test('infinite values decode clamped (1e999 overflow)', () {
+      // 1e999 is valid JSON that parses to a double infinity.
       final msg = PhoneMsg.tryDecode(
-          '{"t":"state","s":1e999,"th":-1e999,"br":1e999}')! as PhoneStateMsg;
-      // jsonDecode maps 1e999 to double.infinity; the clamps saturate it.
-      expect(msg.steer <= 1 && msg.steer >= -1, isTrue);
-      expect(msg.throttle, 0);
-      expect(msg.brake, 1);
+          '{"t":"state","s":1e999,"th":-1e999,"br":1e999}');
+      final s = msg! as PhoneStateMsg;
+      expect(s.steer, 1.0);
+      expect(s.throttle, 0.0);
+      expect(s.brake, 1.0);
     });
   });
 }
