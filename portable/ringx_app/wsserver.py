@@ -1,9 +1,13 @@
-"""Phone controller link: a tiny HTTP + WebSocket (RFC 6455) server.
+"""Phone controller link: a tiny HTTP + WebSocket (RFC 6455) server plus
+the UDP fast-input channel.
 
-Serves the touch-controller page on http://<pc-ip>:<port> and accepts one
-WebSocket client (the phone's browser) at /ws. Phone events land in .events
-as (kind, payload) tuples — the same queue pattern as the keyboard hook, so
-the UI loop can drain them in one place. Standard library only.
+Serves the touch-controller page on http://<pc-ip>:<port>, accepts one
+WebSocket client (the phone's browser) at /ws, and receives controller
+state over the WebSocket or — for APK clients that understand the `net`
+handshake — over UDP on the same port number for the lowest latency.
+Phone events land in .events as (kind, payload) tuples — the same queue
+pattern as the keyboard hook, so the UI loop can drain them in one place.
+Standard library only.
 """
 
 import base64
@@ -11,6 +15,7 @@ import hashlib
 import json
 import os
 import queue
+import secrets
 import socket
 import socketserver
 import struct
@@ -18,6 +23,7 @@ import threading
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_PAYLOAD = 4096
+MAX_DATAGRAM = 4096
 _PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                      "phone.html")
 
@@ -128,6 +134,11 @@ class _Handler(socketserver.StreamRequestHandler):
             link._client_sock = self.request
         link.connected = True
         link.events.put(("connect", None))
+        # Tell UDP-capable phones about the fast input channel; every other
+        # client (the browser page, old builds) ignores the frame and keeps
+        # sending state over this WebSocket.
+        link.rotate_udp_token()
+        link._send_udp_net_frame(self.request)
         try:
             self._ws_loop()
         finally:
@@ -235,11 +246,12 @@ class _Server(socketserver.ThreadingTCPServer):
 
 
 class PhoneLink:
-    """Owns the server thread; engine/UI talk to this object only."""
+    """Owns the server threads; engine/UI talk to this object only."""
 
     def __init__(self):
         self.events = queue.Queue()
         self.port = None
+        self.udp_port = None
         self.running = False
         self.connected = False
         self._server = None
@@ -248,11 +260,18 @@ class PhoneLink:
         self._send_lock = threading.Lock()
         self._page = None
         self._page_checked = False
+        # UDP fast-input channel state.
+        self._udp_sock = None
+        self._udp_thread = None
+        self._udp_stop = threading.Event()
+        self._udp_token = ""
+        self._udp_token_lock = threading.Lock()
 
     # ---- lifecycle ---------------------------------------------------------
 
     def start(self, port=9870):
-        """Bind port (falls back to +1..+20). Returns (ok, error_or_None)."""
+        """Bind port (falls back to +1..+20) plus a UDP input socket on the
+        same port number. Returns (ok, error_or_None)."""
         if self.running:
             return True, None
         server = None
@@ -270,7 +289,85 @@ class PhoneLink:
         self.running = True
         threading.Thread(target=server.serve_forever, daemon=True,
                          name="ringx-phone-link").start()
+        self._start_udp(self.port)
         return True, None
+
+    def _start_udp(self, port):
+        """Best-effort UDP fast-input channel on the same port number. When
+        the socket cannot be bound the phone simply stays on the WebSocket."""
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(("0.0.0.0", port))
+            sock.settimeout(0.25)
+        except OSError:
+            return
+        self._udp_sock = sock
+        self.udp_port = port
+        self._udp_stop.clear()
+        self._udp_thread = threading.Thread(
+            target=self._udp_loop, daemon=True,
+            name="ringx-phone-udp")
+        self._udp_thread.start()
+
+    def _udp_loop(self):
+        """Receives UDP state frames; only frames carrying the current
+        session token are routed into the event queue."""
+        while self.running and not self._udp_stop.is_set():
+            try:
+                data, _addr = self._udp_sock.recvfrom(MAX_DATAGRAM)
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            if len(data) > MAX_DATAGRAM:
+                continue
+            try:
+                msg = json.loads(data.decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                continue
+            if not isinstance(msg, dict) or msg.get("t") != "state":
+                continue
+            with self._udp_token_lock:
+                token = self._udp_token
+            if not token or msg.get("tk") != token:
+                continue  # stale session or spoofed frame: dropped
+            self.events.put(("state", msg))
+
+    def rotate_udp_token(self):
+        """New random session token (called on every fresh pairing)."""
+        with self._udp_token_lock:
+            self._udp_token = secrets.token_hex(8)
+
+    def _send_udp_net_frame(self, sock):
+        """Tells the just-paired phone the UDP port + session token."""
+        with self._udp_token_lock:
+            token = self._udp_token
+        if not token or self.udp_port is None:
+            return
+        try:
+            _send_frame(sock, json.dumps(
+                {"t": "net", "udp": self.udp_port, "tk": token}
+            ).encode("utf-8"))
+        except OSError:
+            pass
+
+    def _stop_udp(self):
+        self._udp_stop.set()
+        thread = self._udp_thread
+        self._udp_thread = None
+        sock = self._udp_sock
+        self._udp_sock = None
+        self.udp_port = None
+        with self._udp_token_lock:
+            self._udp_token = ""
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
+        if thread is not None:
+            thread.join(timeout=1.0)
 
     def stop(self):
         if not self.running:
@@ -278,6 +375,7 @@ class PhoneLink:
         self.running = False
         self.connected = False
         self._close_client()
+        self._stop_udp()
         server = self._server
         self._server = None
         if server is not None:
@@ -333,7 +431,8 @@ class PhoneLink:
         if not self.running:
             return "phone link off"
         if self.connected:
-            return f"phone connected  (port {self.port})"
+            via = " + UDP" if self.udp_port else ""
+            return f"phone connected  (port {self.port}{via})"
         urls = self.urls()
         if len(urls) == 1:
             return f"waiting — open {urls[0]} in the phone browser"
