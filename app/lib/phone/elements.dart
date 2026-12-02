@@ -1137,7 +1137,7 @@ class _TogglePainter extends CustomPainter {
     final track = RRect.fromRectAndRadius(
         trackRect, Radius.circular(rect.height * 0.36));
     canvas.drawRRect(
-        track, Paint()..color = on ? kLedGreen.withValues(alpha: 0.25) : const Color(0xFF11141A));
+      track, Paint()..color = on ? kLedGreen.withValues(alpha: 0.25) : const Color(0xFF11141A));
     final leverDy = on
         ? trackRect.center.dy - trackRect.height * 0.22
         : trackRect.center.dy + trackRect.height * 0.22;
@@ -1164,6 +1164,216 @@ class _TogglePainter extends CustomPainter {
   @override
   bool shouldRepaint(_TogglePainter old) =>
       old.on != on || old.label != label || old.skinned != skinned;
+}
+
+/// Rocker switch — a two-position momentary switch on one body: the upper
+/// half sends `baseButton`, the lower half `baseButton+1`, and both release
+/// when the finger lifts (truck range/splitter style).
+class RockerWidget extends StatefulWidget {
+  const RockerWidget({
+    super.key,
+    required this.baseButton,
+    required this.onButton,
+    required this.heldButtons,
+    this.label = '',
+    this.skin,
+    this.enabled = true,
+  });
+
+  /// Up = [baseButton], down = [baseButton] + 1.
+  final int baseButton;
+  final ValueChanged<(int, bool)> onButton;
+
+  /// Live held button set (for the pressed highlight).
+  final Set<int> heldButtons;
+
+  final String label;
+
+  /// Optional photo skin key rendered behind the live rocker painter.
+  final String? skin;
+  final bool enabled;
+
+  @override
+  State<RockerWidget> createState() => _RockerWidgetState();
+}
+
+class _RockerWidgetState extends State<RockerWidget> {
+  int _pressed = -1; // 0 = up, 1 = down, -1 = released
+
+  int _dirAt(Offset local, Size size) =>
+      local.dy < size.height / 2 ? 0 : 1;
+
+  void _moveTo(Offset local) {
+    final size = context.size;
+    if (size == null) return;
+    final idx = _dirAt(local, size);
+    if (idx == _pressed) return;
+    if (_pressed >= 0) {
+      widget.onButton((widget.baseButton + _pressed, false));
+    }
+    _pressed = idx;
+    widget.onButton((widget.baseButton + idx, true));
+    setState(() {});
+  }
+
+  void _release() {
+    if (_pressed >= 0) {
+      widget.onButton((widget.baseButton + _pressed, false));
+    }
+    _pressed = -1;
+    setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      ignoring: !widget.enabled,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onPanDown: (d) => _moveTo(d.localPosition),
+        onPanUpdate: (d) => _moveTo(d.localPosition),
+        onPanEnd: (_) => _release(),
+        onPanCancel: _release,
+        child: SkinBackdrop(
+          skin: widget.skin,
+          radius: 10,
+          child: CustomPaint(
+            painter: _RockerPainter(
+              baseButton: widget.baseButton,
+              held: widget.heldButtons,
+              pressedIndex: _pressed,
+              label: widget.label,
+              skinned: widget.skin != null),
+            size: Size.infinite,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RockerPainter extends CustomPainter {
+  _RockerPainter({
+    required this.baseButton,
+    required this.held,
+    required this.pressedIndex,
+    required this.label,
+    this.skinned = false,
+  });
+
+  final int baseButton;
+  final Set<int> held;
+
+  /// Currently touched half while the finger is down (-1 none).
+  final int pressedIndex;
+  final String label;
+
+  /// Photo skin behind the rocker: the photo is the body plate.
+  final bool skinned;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    if (skinned) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(10)),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5
+          ..color = kLine,
+      );
+    } else {
+      ElementSurface.paint(canvas, rect, 10);
+    }
+
+    final upOn = held.contains(baseButton) || pressedIndex == 0;
+    final downOn = held.contains(baseButton + 1) || pressedIndex == 1;
+    final half = 6.0;
+    final topHalf = Rect.fromLTRB(rect.left + half, rect.top + half,
+        rect.right - half, rect.top + rect.height * 0.44);
+    final botHalf = Rect.fromLTRB(rect.left + half,
+        rect.bottom - rect.height * 0.44, rect.right - half, rect.bottom - half);
+
+    _paintPad(canvas, topHalf, upOn);
+    _paintPad(canvas, botHalf, downOn);
+
+    // Direction chevrons.
+    final cx = rect.center.dx;
+    final cyTop = topHalf.center.dy;
+    final cyBot = botHalf.center.dy;
+    final upArrow = Paint()
+      ..color = upOn ? Colors.white : kEngrave
+      ..strokeWidth = 2.2
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+    final downArrow = Paint()
+      ..color = downOn ? Colors.white : kEngrave
+      ..strokeWidth = 2.2
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+    _chevron(canvas, Offset(cx, cyTop), -1, upArrow, upOn);
+    _chevron(canvas, Offset(cx, cyBot), 1, downArrow, downOn);
+
+    // Label across the middle pivot bar.
+    canvas.drawLine(
+      Offset(rect.left + half * 0.6, rect.center.dy),
+      Offset(rect.right - half * 0.6, rect.center.dy),
+      Paint()
+        ..color = kLine
+        ..strokeWidth = 2,
+    );
+    if (label.isNotEmpty) {
+      ElementSurface.label(
+        canvas,
+        label,
+        Offset(cx, rect.center.dy),
+        color: kEngrave,
+        size: 9,
+      );
+    }
+  }
+
+  void _paintPad(Canvas canvas, Rect r, bool on) {
+    final rr = RRect.fromRectAndRadius(r, const Radius.circular(7));
+    if (skinned) {
+      if (on) {
+        canvas.drawRRect(rr, Paint()..color = kAmber.withValues(alpha: 0.30));
+      }
+    } else {
+      canvas.drawRRect(
+        rr,
+        Paint()..color = on
+            ? kAmber.withValues(alpha: 0.30)
+            : const Color(0xFF161A20),
+      );
+    }
+    canvas.drawRRect(
+      rr,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5
+        ..color = on ? kAmber : kLine,
+    );
+  }
+
+  void _chevron(Canvas canvas, Offset c, int dir, Paint p, bool on) {
+    final w = 7.0, h = 4.0;
+    final path = Path()
+      ..moveTo(c.dx - w, c.dy + dir * h)
+      ..lineTo(c.dx, c.dy - dir * h)
+      ..lineTo(c.dx + w, c.dy + dir * h);
+    canvas.drawPath(path, p);
+    if (on) {
+      canvas.drawCircle(c, 1.6, Paint()..color = kAmber);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_RockerPainter old) =>
+      old.pressedIndex != pressedIndex ||
+      old.label != label ||
+      old.baseButton != baseButton ||
+      old.skinned != skinned;
 }
 
 /// Fader (slider) bound to throttle or brake: value stays where left
@@ -1606,6 +1816,7 @@ class ElementPreview extends StatelessWidget {
       ElKind.shift => (Icons.unfold_more, 'SHFT'),
       ElKind.dpad => (Icons.gamepad, 'DPAD'),
       ElKind.toggle => (Icons.toggle_on_outlined, element.label),
+      ElKind.rocker => (Icons.swap_vert, element.label),
       ElKind.slider => (Icons.linear_scale, element.label),
     };
     return Column(
