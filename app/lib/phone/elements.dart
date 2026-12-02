@@ -1138,3 +1138,697 @@ class _TogglePainter extends CustomPainter {
         trackRect, Radius.circular(rect.height * 0.36));
     canvas.drawRRect(
         track, Paint()..color = on ? kLedGreen.withValues(alpha: 0.25) : const Color(0xFF11141A));
+    final leverDy = on
+        ? trackRect.center.dy - trackRect.height * 0.22
+        : trackRect.center.dy + trackRect.height * 0.22;
+    canvas.drawCircle(
+      Offset(trackRect.center.dx, leverDy),
+      trackRect.height * 0.30,
+      Paint()..color = on ? kLedGreen : const Color(0xFF3A404C),
+    );
+    // LED dot.
+    canvas.drawCircle(
+      Offset(trackRect.center.dx, rect.top + 7),
+      2.2,
+      Paint()..color = on ? kLedGreen : const Color(0xFF2A2F38),
+    );
+    ElementSurface.label(
+      canvas,
+      label,
+      Offset(rect.center.dx + rect.height * 0.30, rect.center.dy),
+      color: on ? Colors.white : kEngrave,
+      size: 11,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_TogglePainter old) =>
+      old.on != on || old.label != label || old.skinned != skinned;
+}
+
+/// Rocker switch — a two-position momentary switch on one body: the upper
+/// half sends `baseButton`, the lower half `baseButton+1`, and both release
+/// when the finger lifts (truck range/splitter style).
+class RockerWidget extends StatefulWidget {
+  const RockerWidget({
+    super.key,
+    required this.baseButton,
+    required this.onButton,
+    required this.heldButtons,
+    this.label = '',
+    this.skin,
+    this.enabled = true,
+  });
+
+  /// Up = [baseButton], down = [baseButton] + 1.
+  final int baseButton;
+  final ValueChanged<(int, bool)> onButton;
+
+  /// Live held button set (for the pressed highlight).
+  final Set<int> heldButtons;
+
+  final String label;
+
+  /// Optional photo skin key rendered behind the live rocker painter.
+  final String? skin;
+  final bool enabled;
+
+  @override
+  State<RockerWidget> createState() => _RockerWidgetState();
+}
+
+class _RockerWidgetState extends State<RockerWidget> {
+  int _pressed = -1; // 0 = up, 1 = down, -1 = released
+
+  int _dirAt(Offset local, Size size) =>
+      local.dy < size.height / 2 ? 0 : 1;
+
+  void _moveTo(Offset local) {
+    final size = context.size;
+    if (size == null) return;
+    final idx = _dirAt(local, size);
+    if (idx == _pressed) return;
+    if (_pressed >= 0) {
+      widget.onButton((widget.baseButton + _pressed, false));
+    }
+    _pressed = idx;
+    widget.onButton((widget.baseButton + idx, true));
+    setState(() {});
+  }
+
+  void _release() {
+    if (_pressed >= 0) {
+      widget.onButton((widget.baseButton + _pressed, false));
+    }
+    _pressed = -1;
+    setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      ignoring: !widget.enabled,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onPanDown: (d) => _moveTo(d.localPosition),
+        onPanUpdate: (d) => _moveTo(d.localPosition),
+        onPanEnd: (_) => _release(),
+        onPanCancel: _release,
+        child: SkinBackdrop(
+          skin: widget.skin,
+          radius: 10,
+          child: CustomPaint(
+            painter: _RockerPainter(
+              baseButton: widget.baseButton,
+              held: widget.heldButtons,
+              pressedIndex: _pressed,
+              label: widget.label,
+              skinned: widget.skin != null),
+            size: Size.infinite,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RockerPainter extends CustomPainter {
+  _RockerPainter({
+    required this.baseButton,
+    required this.held,
+    required this.pressedIndex,
+    required this.label,
+    this.skinned = false,
+  });
+
+  final int baseButton;
+  final Set<int> held;
+
+  /// Currently touched half while the finger is down (-1 none).
+  final int pressedIndex;
+  final String label;
+
+  /// Photo skin behind the rocker: the photo is the body plate.
+  final bool skinned;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    if (skinned) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(10)),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5
+          ..color = kLine,
+      );
+    } else {
+      ElementSurface.paint(canvas, rect, 10);
+    }
+
+    final upOn = held.contains(baseButton) || pressedIndex == 0;
+    final downOn = held.contains(baseButton + 1) || pressedIndex == 1;
+    final half = 6.0;
+    final topHalf = Rect.fromLTRB(rect.left + half, rect.top + half,
+        rect.right - half, rect.top + rect.height * 0.44);
+    final botHalf = Rect.fromLTRB(rect.left + half,
+        rect.bottom - rect.height * 0.44, rect.right - half, rect.bottom - half);
+
+    _paintPad(canvas, topHalf, upOn);
+    _paintPad(canvas, botHalf, downOn);
+
+    // Direction chevrons.
+    final cx = rect.center.dx;
+    final cyTop = topHalf.center.dy;
+    final cyBot = botHalf.center.dy;
+    final upArrow = Paint()
+      ..color = upOn ? Colors.white : kEngrave
+      ..strokeWidth = 2.2
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+    final downArrow = Paint()
+      ..color = downOn ? Colors.white : kEngrave
+      ..strokeWidth = 2.2
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+    _chevron(canvas, Offset(cx, cyTop), -1, upArrow, upOn);
+    _chevron(canvas, Offset(cx, cyBot), 1, downArrow, downOn);
+
+    // Label across the middle pivot bar.
+    canvas.drawLine(
+      Offset(rect.left + half * 0.6, rect.center.dy),
+      Offset(rect.right - half * 0.6, rect.center.dy),
+      Paint()
+        ..color = kLine
+        ..strokeWidth = 2,
+    );
+    if (label.isNotEmpty) {
+      ElementSurface.label(
+        canvas,
+        label,
+        Offset(cx, rect.center.dy),
+        color: kEngrave,
+        size: 9,
+      );
+    }
+  }
+
+  void _paintPad(Canvas canvas, Rect r, bool on) {
+    final rr = RRect.fromRectAndRadius(r, const Radius.circular(7));
+    if (skinned) {
+      if (on) {
+        canvas.drawRRect(rr, Paint()..color = kAmber.withValues(alpha: 0.30));
+      }
+    } else {
+      canvas.drawRRect(
+        rr,
+        Paint()..color = on
+            ? kAmber.withValues(alpha: 0.30)
+            : const Color(0xFF161A20),
+      );
+    }
+    canvas.drawRRect(
+      rr,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5
+        ..color = on ? kAmber : kLine,
+    );
+  }
+
+  void _chevron(Canvas canvas, Offset c, int dir, Paint p, bool on) {
+    final w = 7.0, h = 4.0;
+    final path = Path()
+      ..moveTo(c.dx - w, c.dy + dir * h)
+      ..lineTo(c.dx, c.dy - dir * h)
+      ..lineTo(c.dx + w, c.dy + dir * h);
+    canvas.drawPath(path, p);
+    if (on) {
+      canvas.drawCircle(c, 1.6, Paint()..color = kAmber);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_RockerPainter old) =>
+      old.pressedIndex != pressedIndex ||
+      old.label != label ||
+      old.baseButton != baseButton ||
+      old.skinned != skinned;
+}
+
+/// Fader (slider) bound to throttle or brake: value stays where left
+/// (throttle lever style) and drives the bound analog axis.
+class SliderWidget extends StatefulWidget {
+  const SliderWidget({
+    super.key,
+    required this.value,
+    required this.onValue,
+    required this.label,
+    required this.color,
+    this.skin,
+    this.enabled = true,
+  });
+
+  final ValueNotifier<double> value;
+  final ValueChanged<double> onValue;
+  final String label;
+  final Color color;
+
+  /// Optional photo skin key rendered behind the live fader painter.
+  final String? skin;
+  final bool enabled;
+
+  @override
+  State<SliderWidget> createState() => _SliderWidgetState();
+}
+
+class _SliderWidgetState extends State<SliderWidget> {
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      ignoring: !widget.enabled,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onPanDown: (d) => _setFrom(d.localPosition),
+        onPanUpdate: (d) => _setFrom(d.localPosition),
+        child: SkinBackdrop(
+          skin: widget.skin,
+          radius: 10,
+          child: CustomPaint(
+            painter: _SliderPainter(
+                value: widget.value,
+                label: widget.label,
+                color: widget.color,
+                skinned: widget.skin != null),
+            size: Size.infinite,
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _setFrom(Offset p) {
+    final size = context.size;
+    if (size == null || size.width <= 0) return;
+    widget.onValue((p.dx / size.width).clamp(0.0, 1.0));
+  }
+}
+
+class _SliderPainter extends CustomPainter {
+  _SliderPainter({
+    required this.value,
+    required this.label,
+    required this.color,
+    this.skinned = false,
+  }) : super(repaint: value);
+
+  final ValueNotifier<double> value;
+  final String label;
+  final Color color;
+
+  /// Photo skin behind the fader: the photo is the body plate.
+  final bool skinned;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    if (skinned) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(10)),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5
+          ..color = kLine,
+      );
+    } else {
+      ElementSurface.paint(canvas, rect, 10);
+    }
+    final v = value.value.clamp(0.0, 1.0);
+    final midY = rect.center.dy;
+
+    // Track.
+    final inset = rect.height * 0.30;
+    final track = Rect.fromLTRB(
+        rect.left + inset, midY - 3, rect.right - inset, midY + 3);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(track, const Radius.circular(3)),
+      Paint()..color = const Color(0xFF11141A),
+    );
+    // Filled portion + LED thumb.
+    if (v > 0.002) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+            Rect.fromLTRB(track.left, track.top,
+                track.left + track.width * v, track.bottom),
+            const Radius.circular(3)),
+        Paint()..color = kLedGreen.withValues(alpha: 0.55),
+      );
+    }
+    final thumbX = track.left + track.width * v;
+    canvas.drawCircle(
+      Offset(thumbX, midY),
+      rect.height * 0.26,
+      Paint()
+        ..shader = RadialGradient(
+          center: const Alignment(-0.3, -0.4),
+          colors: const [Color(0xFF3A4150), Color(0xFF20242B)],
+        ).createShader(Rect.fromCircle(
+            center: Offset(thumbX, midY), radius: rect.height * 0.26)),
+    );
+    canvas.drawCircle(
+      Offset(thumbX, midY),
+      rect.height * 0.26,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..color = kLedGreen,
+    );
+    // End labels.
+    ElementSurface.label(
+        canvas, label, Offset(rect.left + inset + 2, rect.top + 9), size: 9);
+    if (v > 0.002) {
+      ElementSurface.label(
+          canvas,
+          '${(v * 100).round()}%',
+          Offset(rect.right - inset - 8, rect.top + 9),
+          color: kLedGreen,
+          size: 9);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_SliderPainter old) =>
+      old.label != label || old.color != color || old.skinned != skinned;
+}
+
+/// PRND gear selector — momentary press (150 ms) per chip, so games that
+/// expect single inputs work.
+class PrndWidget extends StatelessWidget {
+  const PrndWidget({
+    super.key,
+    required this.baseButton,
+    required this.onButton,
+    required this.activeGear,
+    this.skin,
+    this.enabled = true,
+  });
+
+  /// P = [baseButton], R = +1, N = +2, D = +3.
+  final int baseButton;
+  final ValueChanged<(int, bool)> onButton;
+  final int activeGear; // 0..3, -1 none
+
+  /// Optional photo skin key rendered behind the gear chips.
+  final String? skin;
+  final bool enabled;
+
+  static const _labels = ['P', 'R', 'N', 'D'];
+
+  @override
+  Widget build(BuildContext context) {
+    return SkinBackdrop(
+      skin: skin,
+      radius: 10,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        children: [
+          for (var i = 0; i < 4; i++)
+            Expanded(
+              child: _GearChip(
+                label: _labels[i],
+                highlight: i == activeGear,
+                enabled: enabled,
+                translucent: skin != null,
+                onTap: () {
+                  onButton((baseButton + i, true));
+                  Future.delayed(const Duration(milliseconds: 150), () {
+                    onButton((baseButton + i, false));
+                  });
+                },
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GearChip extends StatelessWidget {
+  const _GearChip({
+    required this.label,
+    required this.onTap,
+    this.highlight = false,
+    this.enabled = true,
+    this.translucent = false,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+  final bool highlight;
+  final bool enabled;
+
+  /// Skin mode: let the photo skin show through the chip body.
+  final bool translucent;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      ignoring: !enabled,
+      child: GestureDetector(
+        onTap: onTap,
+        child: AspectRatio(
+          aspectRatio: 1.25,
+          child: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
+            decoration: BoxDecoration(
+              color: highlight
+                  ? kAmber.withValues(alpha: 0.28)
+                  : (translucent ? const Color(0x99141A22) : kSurfaceHi),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                  color: highlight ? kAmber : kLine, width: 2),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              label,
+              style: TextStyle(
+                color: highlight ? kAmber : Colors.white70,
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Paddle shifters: hold + / −.
+class ShiftWidget extends StatelessWidget {
+  const ShiftWidget({
+    super.key,
+    required this.baseButton,
+    required this.onButton,
+    required this.heldButtons,
+    this.skin,
+    this.enabled = true,
+  });
+
+  /// Up = [baseButton], down = +1.
+  final int baseButton;
+  final ValueChanged<(int, bool)> onButton;
+
+  /// Live held set (pressed highlight).
+  final Set<int> heldButtons;
+
+  /// Optional photo skin key rendered behind the paddle painters.
+  final String? skin;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      children: [
+        Expanded(
+          child: _Paddle(
+            label: '+',
+            pressed: heldButtons.contains(baseButton),
+            enabled: enabled,
+            skin: skin,
+            onHold: (down) => onButton((baseButton, down)),
+          ),
+        ),
+        Expanded(
+          child: _Paddle(
+            label: '−',
+            pressed: heldButtons.contains(baseButton + 1),
+            enabled: enabled,
+            skin: skin,
+            onHold: (down) => onButton((baseButton + 1, down)),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Paddle extends StatelessWidget {
+  const _Paddle({
+    required this.label,
+    required this.onHold,
+    this.pressed = false,
+    this.enabled = true,
+    this.skin,
+  });
+
+  final String label;
+  final ValueChanged<bool> onHold;
+  final bool pressed;
+  final bool enabled;
+
+  /// Optional photo skin key rendered behind the live paddle painter.
+  final String? skin;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      ignoring: !enabled,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => onHold(true),
+        onTapUp: (_) => onHold(false),
+        onTapCancel: () => onHold(false),
+        child: SkinBackdrop(
+          skin: skin,
+          radius: 14,
+          child: CustomPaint(
+            painter: _PaddlePainter(
+                label: label, pressed: pressed, skinned: skin != null),
+            size: Size.infinite,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PaddlePainter extends CustomPainter {
+  _PaddlePainter({
+    required this.label,
+    required this.pressed,
+    this.skinned = false,
+  });
+
+  final String label;
+  final bool pressed;
+
+  /// Photo skin behind the blade: the blade paints translucent over it.
+  final bool skinned;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Blade shape: rounded top, tapered tip.
+    final w = size.width, h = size.height;
+    final path = Path()
+      ..moveTo(w * 0.5, h * 0.06)
+      ..quadraticBezierTo(w * 0.97, h * 0.10, w * 0.90, h * 0.62)
+      ..quadraticBezierTo(w * 0.86, h * 0.95, w * 0.5, h * 0.95)
+      ..quadraticBezierTo(w * 0.14, h * 0.95, w * 0.10, h * 0.62)
+      ..quadraticBezierTo(w * 0.03, h * 0.10, w * 0.5, h * 0.06)
+      ..close();
+    canvas.drawPath(
+      path,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: pressed
+              ? [kAmber.withValues(alpha: 0.55), kAmber.withValues(alpha: 0.28)]
+              : skinned
+                  ? const [Color(0x8C3E4656), Color(0x8C272D38)]
+                  : const [Color(0xFF3E4656), Color(0xFF272D38)],
+        ).createShader(Offset.zero & size),
+    );
+    canvas.drawPath(
+      path,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = pressed ? 2.5 : 1.5
+        ..color = pressed ? kAmber : const Color(0xFF4A5568),
+    );
+    // Grooves.
+    final groove = Paint()
+      ..color = const Color(0xFF151A22)
+      ..strokeWidth = 2.0;
+    for (var i = 1; i <= 3; i++) {
+      final y = h * (0.12 + i * 0.07);
+      canvas.drawLine(Offset(w * 0.22, y), Offset(w * 0.78, y), groove);
+    }
+    final tp = TextPainter(
+      text: TextSpan(
+          text: label,
+          style: TextStyle(
+              color: pressed ? Colors.white : kAmber,
+              fontSize: (h * 0.34).clamp(12.0, 30.0),
+              fontWeight: FontWeight.w800)),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tp.paint(canvas,
+        Offset(w / 2 - tp.width / 2, h * 0.62 - tp.height / 2));
+  }
+
+  @override
+  bool shouldRepaint(_PaddlePainter old) =>
+      old.label != label || old.pressed != pressed || old.skinned != skinned;
+}
+
+/// Static mini-preview used by the editor canvas (non-interactive).
+class ElementPreview extends StatelessWidget {
+  const ElementPreview({super.key, required this.element, this.selected = false});
+
+  final TplElement element;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+            color: selected ? cs.primary : kLine, width: selected ? 2 : 1),
+        color: kSurfaceHi.withValues(alpha: 0.6),
+      ),
+      child: Center(child: _icon()),
+    );
+  }
+
+  Widget _icon() {
+    final (icon, text) = switch (element.kind) {
+      ElKind.wheel => (Icons.radio_button_checked, element.label),
+      ElKind.pedalGas => (Icons.keyboard_double_arrow_up, 'GAS'),
+      ElKind.pedalBrake => (Icons.keyboard_double_arrow_down, 'BRAKE'),
+      ElKind.button => (Icons.circle_outlined, element.label),
+      ElKind.stick => (Icons.gamepad_outlined, element.label),
+      ElKind.prnd => (Icons.view_module_outlined, 'PRND'),
+      ElKind.shift => (Icons.unfold_more, 'SHFT'),
+      ElKind.dpad => (Icons.gamepad, 'DPAD'),
+      ElKind.toggle => (Icons.toggle_on_outlined, element.label),
+      ElKind.rocker => (Icons.swap_vert, element.label),
+      ElKind.slider => (Icons.linear_scale, element.label),
+    };
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 16, color: kAmber),
+        if (text.isNotEmpty)
+          Text(text,
+              style: const TextStyle(
+                  fontSize: 8, color: Colors.white70,
+                  fontWeight: FontWeight.w700)),
+      ],
+    );
+  }
+}
