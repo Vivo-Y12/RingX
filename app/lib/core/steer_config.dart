@@ -5,7 +5,7 @@
 /// deadzone, center offset, invert and smoothing all live here so they are
 /// identical everywhere (wheel, calibration screen, tests).
 ///
-/// Pedals and tilt have their own smaller configs. All of them persist as one
+/// Pedals and tilt have their own smaller configs. All three persist as one
 /// JSON blob in SharedPreferences via [CalibrationStore].
 library;
 

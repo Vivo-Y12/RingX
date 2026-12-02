@@ -1,10 +1,10 @@
 /// Control templates: what the phone controller screen shows.
 ///
 /// A template is pages of elements; each element is a positioned control
-/// (wheel, pedals, buttons, stick, gear selector, d-pad, toggle, fader) with
-/// its bindings. The same model is used by the phone editor, the phone
-/// controller renderer and the PC "Templates" screen — it syncs over the wire
-/// as JSON.
+/// (wheel, pedals, buttons, stick, gear selector, d-pad, toggle, rocker,
+/// fader) with its bindings. The same model is used by the phone editor,
+/// the phone controller renderer and the PC "Templates" screen — it syncs
+/// over the wire as JSON.
 ///
 /// Schema v2 (this file): elements carry `w`/`h` (independent size as
 /// fractions of the play area's short edge), `rot`, `opacity`, `locked` and
@@ -27,6 +27,7 @@ enum ElKind {
   shift('Paddle Shifters'),
   dpad('D-Pad'),
   toggle('Toggle Switch'),
+  rocker('Rocker Switch'),
   slider('Fader');
 
   const ElKind(this.label);
@@ -47,6 +48,7 @@ enum ElKind {
     shift: (1.7, 1.5),
     dpad: (1.0, 1.0),
     toggle: (0.9, 0.55),
+    rocker: (0.75, 1.0),
     slider: (2.4, 0.6),
   };
 }
@@ -59,6 +61,7 @@ double defaultSizeFor(ElKind kind) => switch (kind) {
       ElKind.shift => 0.18,
       ElKind.dpad => 0.30,
       ElKind.toggle => 0.34,
+      ElKind.rocker => 0.30,
       ElKind.slider => 0.30,
       ElKind.button => 0.16,
       ElKind.stick => 0.30,
@@ -88,10 +91,14 @@ class TplElement {
 
   /// Center position, 0..1 of the play area.
   final double x;
+
+  /// Center position, 0..1 of the play area.
   final double y;
 
   /// Width / height, 0.04..1.4 of the play area's short edge.
   final double w;
+
+  /// Width / height, 0.04..1.4 of the play area's short edge.
   final double h;
 
   /// Rotation in degrees, -180..180.
@@ -111,7 +118,8 @@ class TplElement {
 
   /// First vJoy button number (1..128). PRND uses `button..button+3`
   /// (P/R/N/D); paddles use `button`/`button+1` (+/-); d-pad uses
-  /// `button..button+3` (up/right/down/left).
+  /// `button..button+3` (up/right/down/left); rocker uses
+  /// `button` (up) and `button+1` (down).
   final int button;
 
   /// Which stick this is when [kind] is [ElKind.stick]: 'left' or 'right'.
@@ -219,8 +227,9 @@ class TplPage {
   final String name;
   final List<TplElement> elements;
 
-  /// Max elements per page — keeps junk payloads bounded.
-  static const int maxElements = 32;
+  /// Max elements per page — keeps junk payloads bounded while staying
+  /// effectively unlimited for real layouts.
+  static const int maxElements = 64;
 
   TplPage copyWith({String? name, List<TplElement>? elements}) =>
       TplPage(name: name ?? this.name, elements: elements ?? this.elements);
@@ -248,7 +257,6 @@ class TplPage {
 class Template {
   const Template({required this.name, required this.pages});
 
-  final String name;
   final List<TplPage> pages;
 
   static const int maxPages = 8;
@@ -386,10 +394,41 @@ class Template {
                   label: 'MENU', button: 7),
             ],
           ),
+          TplPage(
+            name: 'Shoulders',
+            elements: [
+              TplElement(
+                  kind: ElKind.button, x: 0.18, y: 0.14, w: 0.13, h: 0.13,
+                  label: 'VIEW', button: 8),
+              TplElement(
+                  kind: ElKind.button, x: 0.82, y: 0.14, w: 0.13, h: 0.13,
+                  label: 'START', button: 15),
+              TplElement(
+                  kind: ElKind.button, x: 0.22, y: 0.36, w: 0.13, h: 0.13,
+                  label: 'L1', button: 10),
+              TplElement(
+                  kind: ElKind.button, x: 0.78, y: 0.36, w: 0.13, h: 0.13,
+                  label: 'R1', button: 11),
+              TplElement(
+                  kind: ElKind.button, x: 0.22, y: 0.60, w: 0.13, h: 0.13,
+                  label: 'L2', button: 12),
+              TplElement(
+                  kind: ElKind.button, x: 0.78, y: 0.60, w: 0.13, h: 0.13,
+                  label: 'R2', button: 13),
+              TplElement(
+                  kind: ElKind.button, x: 0.22, y: 0.86, w: 0.13, h: 0.13,
+                  label: 'L3', button: 14),
+              TplElement(
+                  kind: ElKind.button, x: 0.78, y: 0.86, w: 0.13, h: 0.13,
+                  label: 'R3', button: 9),
+            ],
+          ),
         ],
       );
 
-  /// Truck layout: wheel + pedals + PRND + fader + common cabin switches.
+  /// Truck layout: wheel + pedals + PRND + paddles + range/splitter rockers
+  /// on the Cabin page, and the full switch panel (drivetrain, driving aids,
+  /// lights) on the Switches page.
   static Template truck() => const Template(
         name: 'Truck',
         pages: [
@@ -404,7 +443,13 @@ class Template {
               TplElement(
                   kind: ElKind.prnd, x: 0.13, y: 0.12, w: 0.38, h: 0.12, button: 9),
               TplElement(
-                  kind: ElKind.slider, x: 0.60, y: 0.16, w: 0.30, h: 0.08,
+                  kind: ElKind.rocker, x: 0.34, y: 0.12, w: 0.16, h: 0.16,
+                  label: 'RANGE', button: 15),
+              TplElement(
+                  kind: ElKind.rocker, x: 0.47, y: 0.12, w: 0.16, h: 0.16,
+                  rot: 90, label: 'SPLIT', button: 17),
+              TplElement(
+                  kind: ElKind.slider, x: 0.66, y: 0.12, w: 0.26, h: 0.08,
                   label: 'RET', axis: 'brake'),
               TplElement(
                   kind: ElKind.shift, x: 0.60, y: 0.44, w: 0.24, h: 0.22, button: 13),
@@ -420,6 +465,59 @@ class Template {
                   kind: ElKind.button,
                   x: 0.60, y: 0.80, w: 0.12, h: 0.12,
                   label: 'HAZRD', button: 8),
+            ],
+          ),
+          TplPage(
+            name: 'Switches',
+            elements: [
+              TplElement(
+                  kind: ElKind.toggle, x: 0.15, y: 0.13, w: 0.22, h: 0.14,
+                  label: 'AWD', button: 19),
+              TplElement(
+                  kind: ElKind.toggle, x: 0.38, y: 0.13, w: 0.22, h: 0.14,
+                  label: '4x4', button: 20),
+              TplElement(
+                  kind: ElKind.toggle, x: 0.61, y: 0.13, w: 0.22, h: 0.14,
+                  label: 'DIFF C', button: 21),
+              TplElement(
+                  kind: ElKind.toggle, x: 0.84, y: 0.13, w: 0.22, h: 0.14,
+                  label: 'DIFF R', button: 22),
+              TplElement(
+                  kind: ElKind.toggle, x: 0.15, y: 0.37, w: 0.22, h: 0.14,
+                  label: 'DIFF F', button: 23),
+              TplElement(
+                  kind: ElKind.toggle, x: 0.38, y: 0.37, w: 0.22, h: 0.14,
+                  label: 'CRUISE', button: 24),
+              TplElement(
+                  kind: ElKind.toggle, x: 0.61, y: 0.37, w: 0.22, h: 0.14,
+                  label: 'TRAC', button: 25),
+              TplElement(
+                  kind: ElKind.toggle, x: 0.84, y: 0.37, w: 0.22, h: 0.14,
+                  label: 'HSA', button: 26),
+              TplElement(
+                  kind: ElKind.toggle, x: 0.15, y: 0.61, w: 0.22, h: 0.14,
+                  label: 'LIFT AX', button: 27),
+              TplElement(
+                  kind: ElKind.toggle, x: 0.38, y: 0.61, w: 0.22, h: 0.14,
+                  label: 'IGN', button: 28),
+              TplElement(
+                  kind: ElKind.toggle, x: 0.61, y: 0.61, w: 0.22, h: 0.14,
+                  label: 'HIGH BM', button: 29),
+              TplElement(
+                  kind: ElKind.toggle, x: 0.84, y: 0.61, w: 0.22, h: 0.14,
+                  label: 'FOG', button: 30),
+              TplElement(
+                  kind: ElKind.button, x: 0.20, y: 0.87, w: 0.12, h: 0.12,
+                  label: 'SIG L', button: 31),
+              TplElement(
+                  kind: ElKind.button, x: 0.42, y: 0.87, w: 0.12, h: 0.12,
+                  label: 'SIG R', button: 32),
+              TplElement(
+                  kind: ElKind.button, x: 0.64, y: 0.87, w: 0.12, h: 0.12,
+                  label: 'HORN', button: 33),
+              TplElement(
+                  kind: ElKind.button, x: 0.86, y: 0.87, w: 0.12, h: 0.12,
+                  label: 'LIGHT', button: 34),
             ],
           ),
         ],
