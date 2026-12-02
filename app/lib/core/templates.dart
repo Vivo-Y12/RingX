@@ -1,10 +1,10 @@
 /// Control templates: what the phone controller screen shows.
 ///
 /// A template is pages of elements; each element is a positioned control
-/// (wheel, pedals, buttons, stick, gear selector, d-pad, toggle, rocker,
-/// fader) with its bindings. The same model is used by the phone editor,
-/// the phone controller renderer and the PC "Templates" screen — it syncs
-/// over the wire as JSON.
+/// (wheel, pedals, buttons, stick, gear selector, d-pad, toggle, fader) with
+/// its bindings. The same model is used by the phone editor, the phone
+/// controller renderer and the PC "Templates" screen — it syncs over the wire
+/// as JSON.
 ///
 /// Schema v2 (this file): elements carry `w`/`h` (independent size as
 /// fractions of the play area's short edge), `rot`, `opacity`, `locked` and
@@ -91,14 +91,10 @@ class TplElement {
 
   /// Center position, 0..1 of the play area.
   final double x;
-
-  /// Center position, 0..1 of the play area.
   final double y;
 
   /// Width / height, 0.04..1.4 of the play area's short edge.
   final double w;
-
-  /// Width / height, 0.04..1.4 of the play area's short edge.
   final double h;
 
   /// Rotation in degrees, -180..180.
@@ -257,6 +253,7 @@ class TplPage {
 class Template {
   const Template({required this.name, required this.pages});
 
+  final String name;
   final List<TplPage> pages;
 
   static const int maxPages = 8;
