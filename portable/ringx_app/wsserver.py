@@ -24,6 +24,13 @@ import threading
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_PAYLOAD = 4096
 MAX_DATAGRAM = 4096
+
+# "Find PC" discovery (same protocol as the receiver app): the phone
+# broadcasts RINGX_DISCOVER on this port and every RingX receiver on the
+# LAN answers with "RINGX ws://<ip>:<port>".
+DISCOVERY_PORT = 5556
+DISCOVERY_QUERY = "RINGX_DISCOVER"
+DISCOVERY_REPLY = "RINGX "
 _PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                      "phone.html")
 
@@ -266,6 +273,11 @@ class PhoneLink:
         self._udp_stop = threading.Event()
         self._udp_token = ""
         self._udp_token_lock = threading.Lock()
+        # "Find PC" discovery responder state.
+        self._disc_sock = None
+        self._disc_thread = None
+        self._disc_stop = threading.Event()
+        self.discovery_running = False
 
     # ---- lifecycle ---------------------------------------------------------
 
@@ -290,6 +302,7 @@ class PhoneLink:
         threading.Thread(target=server.serve_forever, daemon=True,
                          name="ringx-phone-link").start()
         self._start_udp(self.port)
+        self._start_discovery()
         return True, None
 
     def _start_udp(self, port):
@@ -369,6 +382,65 @@ class PhoneLink:
         if thread is not None:
             thread.join(timeout=1.0)
 
+    # ---- discovery ("Find PC") --------------------------------------------
+
+    def _start_discovery(self):
+        """Best-effort responder for the phone's RINGX_DISCOVER broadcasts.
+
+        When port 5556 is unavailable discovery simply stays off; QR and
+        manual pairing keep working either way.
+        """
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(("0.0.0.0", DISCOVERY_PORT))
+            sock.settimeout(0.25)
+        except OSError:
+            return
+        self._disc_sock = sock
+        self._disc_stop.clear()
+        self.discovery_running = True
+        self._disc_thread = threading.Thread(
+            target=self._discovery_loop, daemon=True,
+            name="ringx-discovery")
+        self._disc_thread.start()
+
+    def _discovery_loop(self):
+        while self.running and not self._disc_stop.is_set():
+            try:
+                data, addr = self._disc_sock.recvfrom(64)
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            try:
+                query = data.decode("utf-8", "replace").strip()
+            except ValueError:
+                continue
+            if query != DISCOVERY_QUERY or not self.port:
+                continue
+            # answer from every LAN IPv4 so multi-homed machines work
+            for url in self.urls():
+                ws_url = "ws://" + url.split("//", 1)[-1]
+                try:
+                    self._disc_sock.sendto(
+                        (DISCOVERY_REPLY + ws_url).encode("utf-8"), addr)
+                except OSError:
+                    continue  # one interface down; the others still answer
+
+    def _stop_discovery(self):
+        self._disc_stop.set()
+        thread, self._disc_thread = self._disc_thread, None
+        sock, self._disc_sock = self._disc_sock, None
+        self.discovery_running = False
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
+        if thread is not None:
+            thread.join(timeout=1.0)
+
     def stop(self):
         if not self.running:
             return
@@ -376,6 +448,7 @@ class PhoneLink:
         self.connected = False
         self._close_client()
         self._stop_udp()
+        self._stop_discovery()
         server = self._server
         self._server = None
         if server is not None:

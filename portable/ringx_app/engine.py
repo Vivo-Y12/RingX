@@ -261,7 +261,7 @@ class Engine:
             self._shapers["throttle"].step(dt_ms, self._act_target("throttle"),
                                            self.profile.axes["throttle"])
             self._shapers["brake"].step(dt_ms, self._act_target("brake"),
-                                           self.profile.axes["brake"])
+                                        self.profile.axes["brake"])
         else:
             for axis in AXES:
                 self._shapers[axis].step(dt_ms, 0, self.profile.axes[axis])
@@ -295,12 +295,12 @@ class Engine:
     @property
     def throttle_out(self):
         return AxisShaper.shape(self._shapers["throttle"].value,
-                                 self.profile.axes["throttle"])
+                                self.profile.axes["throttle"])
 
     @property
     def brake_out(self):
         return AxisShaper.shape(self._shapers["brake"].value,
-                                 self.profile.axes["brake"])
+                                self.profile.axes["brake"])
 
     def _write_axes(self):
         vjoy, dev = self.vjoy, self.profile.device_id

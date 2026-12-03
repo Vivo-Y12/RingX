@@ -13,6 +13,7 @@ from . import __version__
 from .engine import Engine
 from .profile import (ACT_LABELS, ACTS, AXES, Binding, Profile, ProfileStore,
                       vk_name)
+from .qr import draw_qr, qr_matrix
 
 BG = "#0E1116"
 CARD = "#16181D"
@@ -352,7 +353,7 @@ class RingxUI:
         def refresh_spin():
             if act_var.get() == ACT_LABELS["button"]:
                 if btn_spin[0] is None:
-                    spin = ttk.Spinbox(body, from_=1, to=32, width=5,
+                    spin = ttk.Spinbox(body, from_=1, to=128, width=5,
                                        initialvalue=b.button if b else 1)
                     spin.grid(row=2, column=1, sticky="w", padx=8, pady=4)
                     tk.Label(body, text="Button number", bg=CARD, fg=MUTED,
@@ -385,7 +386,7 @@ class RingxUI:
             n = 1
             if act_key == "button" and btn_spin[0] is not None:
                 try:
-                    n = max(1, min(32, int(btn_spin[0].get())))
+                    n = max(1, min(128, int(btn_spin[0].get())))
                 except ValueError:
                     pass
             finish(Binding(state["vk"], act_key, n))
@@ -461,14 +462,22 @@ class RingxUI:
                        bg=CARD, fg="#E7E9EE", activebackground=CARD,
                        activeforeground="#E7E9EE", selectcolor="#22262F",
                        font=FONT).pack(padx=12, pady=(10, 4), anchor="w")
-        self.lbl_phone_status = self._label(phone, "", fg=MUTED, font=FONT_SM,
+        body = tk.Frame(phone, bg=CARD)
+        body.pack(fill="x", padx=12, pady=(4, 10))
+        self.qr_canvas = tk.Canvas(body, width=132, height=132, bg=CARD,
+                                   highlightthickness=0)
+        self.qr_canvas.pack(side="left", padx=(0, 14), anchor="n")
+        side = tk.Frame(body, bg=CARD)
+        side.pack(side="left", fill="x", expand=True)
+        self.lbl_phone_status = self._label(side, "", fg=MUTED, font=FONT_SM,
                                             bg=CARD)
-        self.lbl_phone_status.pack(padx=12, anchor="w")
+        self.lbl_phone_status.pack(anchor="w")
         self.lbl_phone_url = self._label(
-            phone, "On the phone: open this in the browser\n"
-                   "(both must be on the same Wi-Fi)",
+            side, "Android app: scan the QR code\n"
+                  "Browser: open the address below\n"
+                  "(both must be on the same Wi-Fi)",
             fg=MUTED, font=FONT_SM, bg=CARD, justify="left")
-        self.lbl_phone_url.pack(padx=12, pady=(4, 10), anchor="w")
+        self.lbl_phone_url.pack(anchor="w", pady=(4, 0))
         self._refresh_phone_labels()
 
         prof = tk.LabelFrame(tab, text="  Profile  ", bg=CARD, fg=MUTED,
@@ -560,14 +569,15 @@ class RingxUI:
         self.root.after(self.engine.profile.tick_ms, self._loop)
 
     def _refresh_phone_labels(self):
-        """Settings-tab phone status + connect URLs."""
+        """Settings-tab phone status + connect URLs + pairing QR."""
         link = self.engine.phone_link
         if link is None or not link.running:
-            self.lbl_phone_status.config(
-                text="Server off", fg=MUTED)
+            self.lbl_phone_status.config(text="Server off", fg=MUTED)
             self.lbl_phone_url.config(
-                text="On the phone: open this in the browser\n"
+                text="Android app: scan the QR code\n"
+                     "Browser: open the address below\n"
                      "(both must be on the same Wi-Fi)")
+            self._draw_pairing_qr(None)
             return
         urls = link.urls()
         self.lbl_phone_status.config(text=link.status_text(),
@@ -575,6 +585,29 @@ class RingxUI:
         self.lbl_phone_url.config(
             text="\n".join(urls) + "\n(both must be on the same Wi-Fi; "
             "allow Ringx in the Windows firewall)")
+        self._draw_pairing_qr(urls[0] if urls else None)
+
+    def _draw_pairing_qr(self, http_url):
+        """Scan-to-pair QR (ws://host:port, the same payload the receiver
+        app shows — the Android scanner accepts it either way)."""
+        self.qr_canvas.delete("all")
+        if not http_url:
+            self.qr_canvas.create_text(
+                66, 66, text="QR appears when\nthe server is on",
+                fill=MUTED, font=FONT_SM, width=110, justify="center")
+            return
+        payload = "ws://" + http_url.split("//", 1)[-1]
+        try:
+            matrix = qr_matrix(payload)
+        except ValueError:
+            self.qr_canvas.create_text(
+                66, 66, text="QR error", fill=RED, font=FONT_SM)
+            return
+        n = len(matrix) + 8  # module count incl. the quiet zone
+        cell = max(2, 132 // n)
+        span = cell * n
+        draw_qr(self.qr_canvas, matrix, x=(132 - span) // 2,
+                y=(132 - span) // 2, cell=cell)
 
     def _refresh_dashboard(self):
         e = self.engine

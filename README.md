@@ -21,8 +21,9 @@ behavior across all of them:
 | **Controller APK** (Flutter) | `app/` (Android build) | Android 7+ phone | The native phone controller: QR scan, drag-drop layouts, tilt steering |
 | **Portable** (Python) | `portable/` | Python 3.11+ (stdlib only, no pip) | Old laptops, easy tweaking |
 
-The phone app pairs with the receiver by **scanning the QR code** on the PC
-dashboard (or "Find PC" UDP discovery on the LAN, or typing the address), then
+The phone app pairs with any edition — receiver or portable — by **scanning
+the QR code** on the PC (or "Find PC" UDP discovery on the LAN, or typing
+the address), then
 drives it over a **fast local UDP input channel** (fire-and-forget state
 frames at 100 Hz with instant button edges; a low-rate WebSocket keepalive
 stays as the fallback, and the whole handshake needs no port forwarding). A
@@ -110,10 +111,10 @@ so successive CI builds keep one stable signature.
 3. Double-click `ringx.pyw` (or `ringx.bat`).
 
 The dashboard should say **"vJoy device 1 acquired"** and **"keyboard hook
-active"**. To connect your phone: start the phone server from the dashboard,
-scan the QR code, drive.
+active"**. To connect your phone: enable the phone controller in the
+Settings tab, scan the QR code, drive.
 
-Self-check: `python tests\test_ringx.py` — 83 checks, runs on any OS with
+Self-check: `python tests\test_ringx.py` — 100 checks, runs on any OS with
 plain Python 3. The app's Dart tests run with `cd app && flutter test`.
 
 ## Features
@@ -187,8 +188,9 @@ RingX/
 │   ├── tool/            make_icon.py — .ico + Android launcher icons
 │   └── test/            unit tests (protocol, templates, QR, shaper)
 ├── portable/            Python portable edition (stdlib only)
-│   ├── ringx_app/       engine, shaper, hook, ws server, phone.html
-│   └── tests/           80-check self-test suite
+│   ├── ringx_app/       engine, shaper, hook, ws server + discovery,
+│   │                    QR pairing code, phone.html
+│   └── tests/           100-check self-test suite
 ├── installer/           RingX.iss — Inno Setup installer script
 └── .github/workflows/   CI: tests + Windows installer + Android APK
 ```

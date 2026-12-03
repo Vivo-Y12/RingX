@@ -50,11 +50,13 @@ USE — PHONE AS THE CONTROLLER (new in 0.2.0)
       (a phone hotspot shared to the PC, or the PC's mobile hotspot,
       or your home router — all fine).
    2. Start Ringx, open the Settings tab → "Phone controller" section.
-      It shows an address like   192.168.1.5:9870
-   3. Open the phone's browser (Chrome/Safari) and type that address.
-      The Ringx controller page loads — no app install, nothing to download.
-      (Or install the free RingX Android app on the phone and scan the
-      QR code shown on the dashboard.)
+      It shows a QR code and an address like   192.168.1.5:9870
+   3. Pick either route:
+      - Android: install the free RingX app, then scan the QR code
+        (or tap "Find PC" — the app discovers this PC automatically).
+      - Any phone: open the address in the phone browser (Chrome/Safari)
+        — the Ringx controller page loads itself, no app install,
+        nothing to download.
    4. Drive: drag the wheel (or enable TILT and turn the phone like a
       wheel), hold THROTTLE / BRAKE pads, use buttons 1-4.
       MAP on/off button = same as the F8 hotkey.
@@ -67,6 +69,8 @@ USE — PHONE AS THE CONTROLLER (new in 0.2.0)
      channel (100 Hz state frames, instant button edges,
      token-checked); the browser page stays on its WebSocket.
      Both work against this same server.
+   - Phone buttons use the same 1-128 numbering on every edition, so
+     the Truck layout's HORN (33) / LIGHT (34) work here too.
    - Keep the phone screen awake (or the page pauses): Settings >
      Developer options > Stay awake while charging, or just tap the
      screen occasionally.
