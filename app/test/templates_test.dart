@@ -68,6 +68,26 @@ void main() {
       expect(e.axis, 'throttle');
     });
 
+    test('fader axis accepts custom axes, rejects junk', () {
+      final t = Template.fromJson({
+        'name': 'X',
+        'pages': [
+          {
+            'name': 'p',
+            'elements': [
+              {'kind': 'slider', 'x': 0.5, 'y': 0.5, 'axis': 'ax3'},
+              {'kind': 'slider', 'x': 0.5, 'y': 0.5, 'axis': 'wobble'},
+              {'kind': 'slider', 'x': 0.5, 'y': 0.5, 'axis': 7},
+            ],
+          },
+        ],
+      });
+      final elements = t.pages.first.elements;
+      expect(elements[0].axis, 'ax3');
+      expect(elements[1].axis, 'throttle'); // junk -> throttle
+      expect(elements[2].axis, 'throttle'); // non-string -> throttle
+    });
+
     test('tryParse rejects template-less payloads', () {
       expect(Template.tryParse({}), isNull);
       expect(Template.tryParse({'pages': []}), isNull);

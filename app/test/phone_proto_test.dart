@@ -35,7 +35,7 @@ void main() {
 
     test('template frame passes raw json through', () {
       final msg = PhoneMsg.tryDecode(
-          '{"t":"tpl","tpl":{"name":"Racing","pages":[{"name":"P1","elements":[]}]}}');
+          '{"t":"tpl","tpl":{"name":"Racing","pages":[{"name":"P1","elements":[]}]}');
       final t = msg! as TemplateMsg;
       final parsed = Template.tryParse(t.template);
       expect(parsed, isNotNull);
@@ -76,7 +76,7 @@ void main() {
 
     test('state frames may carry the UDP session token', () {
       final msg = PhoneMsg.tryDecode(
-          '{"t":"state","s":0.1,"th":0,"br":0,"bt":[],"tk":"feed"}')!
+              '{"t":"state","s":0.1,"th":0,"br":0,"bt":[],"tk":"feed"}')!
           as PhoneStateMsg;
       expect(msg.token, 'feed');
       expect(msg.encode(), contains('"tk":"feed"'));
@@ -87,6 +87,29 @@ void main() {
       expect(plain.encode(), isNot(contains('"tk"')));
       expect((PhoneMsg.tryDecode(plain.encode())! as PhoneStateMsg).token,
           '');
+    });
+
+    test('state frames may carry custom axes', () {
+      final msg = PhoneMsg.tryDecode(
+              '{"t":"state","s":0,"th":0,"br":0,"bt":[],"ax":[0.5,1,0.25,9]}')!
+          as PhoneStateMsg;
+      expect(msg.aux, [0.5, 1.0, 0.25, 1.0]); // clamped to 0..1
+      expect(msg.encode(), contains('"ax":[0.5,1.0,0.25,1.0]'));
+      // Plain frames carry no ax field: receivers without custom-axis
+      // support keep seeing the exact frames they always did.
+      const plain = PhoneStateMsg(
+          steer: 0, throttle: 0, brake: 0, buttons: {});
+      expect(plain.encode(), isNot(contains('"ax"')));
+      // Junk entries are dropped, over-long lists cut to four.
+      final junk = PhoneMsg.tryDecode(
+              '{"t":"state","s":0,"th":0,"br":0,"bt":[],"ax":["a",null,5,0.2,7]}')!
+          as PhoneStateMsg;
+      expect(junk.aux, [1.0, 0.2]);
+      // A non-list ax field reads as no custom axes at all.
+      final notList = PhoneMsg.tryDecode(
+              '{"t":"state","s":0,"th":0,"br":0,"bt":[],"ax":"junk"}')!
+          as PhoneStateMsg;
+      expect(notList.aux, isEmpty);
     });
   });
 
@@ -109,6 +132,13 @@ void main() {
       expect(s.steer, 1.0);
       expect(s.throttle, 0.0);
       expect(s.brake, 1.0);
+    });
+
+    test('custom axes survive encode -> decode', () {
+      const msg = PhoneStateMsg(
+          steer: 0, throttle: 0, brake: 0, buttons: {}, aux: [0.1, 0.9]);
+      final back = PhoneMsg.tryDecode(msg.encode())! as PhoneStateMsg;
+      expect(back.aux, [0.1, 0.9]);
     });
   });
 }

@@ -44,6 +44,25 @@ void main() {
       expect(r.thumbLY, -32767); // forward reads as stick-up
     });
 
+    test('custom fader axes drive the right thumbstick', () {
+      final r = X360Report.fromState(
+          steer: 0, throttle: 0, brake: 0, buttons: const {},
+          aux1: 0, aux2: 1);
+      expect(r.thumbRX, -32767); // fader 0 = full left/up
+      expect(r.thumbRY, 32767); // fader 1 = full right/down
+      // Out-of-range fader values clamp before mapping.
+      final clamped = X360Report.fromState(
+          steer: 0, throttle: 0, brake: 0, buttons: const {},
+          aux1: -5, aux2: 9);
+      expect(clamped.thumbRX, -32767);
+      expect(clamped.thumbRY, 32767);
+      // Defaults (no custom axes) keep the right thumbstick centered.
+      final d = X360Report.fromState(
+          steer: 0, throttle: 0, brake: 0, buttons: const {});
+      expect(d.thumbRX, 0);
+      expect(d.thumbRY, 0);
+    });
+
     test('button numbers map onto XUSB bits', () {
       final r = X360Report.fromState(steer: 0, throttle: 0, brake: 0,
           buttons: const {1, 12}); // dpad up + A
