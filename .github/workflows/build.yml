@@ -154,8 +154,20 @@ jobs:
           printf 'storeFile=%s\nstorePassword=ringx0200\nkeyAlias=ringx\nkeyPassword=ringx0200\n' \
             "$HOME/.android/ringx-release.keystore" > android/key.properties
 
-      - name: Build the release APK
-        run: flutter build apk --release
+      - name: Build the release APK (retries absorb Maven Central 429s)
+        run: |
+          # Maven Central rate limits (HTTP 429) come in waves that last
+          # minutes, and Flutter's built-in single 100 ms retry cannot ride
+          # them out, so back off properly and try up to five times.
+          for attempt in 1 2 3 4 5; do
+            if flutter build apk --release; then
+              exit 0
+            fi
+            echo "::warning::flutter build apk failed (attempt $attempt/5); backing off before the retry"
+            sleep $((attempt * 60))
+          done
+          echo "::error::flutter build apk kept failing after 5 attempts"
+          exit 1
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
