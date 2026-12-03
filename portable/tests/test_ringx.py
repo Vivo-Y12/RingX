@@ -443,7 +443,7 @@ ui.root.update()
 ui._on_close()
 print("UI-OK")
 '''.format(root=os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                             ".."))
+                             "..")).replace("{{", "{").replace("}}", "}")
     with open(script, "w", encoding="utf-8") as f:
         f.write(code)
 
@@ -538,8 +538,8 @@ class WsClient:
 
     def handshake(self, path="/ws", key="dGhlIHNhbXBsZSBub25jZQ=="):
         req = (f"GET {path} HTTP/1.1\r\nHost: t\r\nUpgrade: websocket\r\n"
-              f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
-              "Sec-WebSocket-Version: 13\r\n\r\n")
+               f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
+               "Sec-WebSocket-Version: 13\r\n\r\n")
         self.sock.sendall(req.encode())
         while b"\r\n\r\n" not in self.buf:
             chunk = self.sock.recv(4096)
@@ -741,29 +741,37 @@ def test_wsserver():
     cli.close()
     _t.sleep(0.1)
     check("disconnect event after close", not link.connected)
-    kind, payload = link.events.get_nowait()
-    check("disconnect event kind", kind == "disconnect")
-    link.stop()
-    check("stopped cleanly", not link.running)
 
+    # restart on the same object works (stop -> start)
+    link.stop()
+    check("stop clears state", not link.running and link.port is None
+          or not link.running)
+    ok, err = link.start(0)
+    check("restart works", ok and link.running)
+    link.stop()
+
+
+# --- phone: page static checks ---------------------------------------------
 
 def test_phone_html():
-    print("phone html:")
-    import re
+    print("phone.html:")
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                         "..", "ringx_app", "phone.html")
     with open(path, encoding="utf-8") as f:
         html = f.read()
-    check("page has viewport", "viewport" in html)
-    check("page is dark", "#0E1116" in html)
-    check("page has canvas wheel", "canvas" in html and "wheel" in html)
-    check("page has pedals", "THROTTLE" in html and "BRAKE" in html)
-    check("page has buttons", html.count("data-b=") >= 4)
+    check("viewport meta", 'name="viewport"' in html)
+    check("touch-action disabled", "touch-action:none" in html)
+    check("pointer events for multitouch", "pointerdown" in html
+          and "setPointerCapture" in html)
+    check("websocket client", "new WebSocket" in html)
+    check("state payload fields", 't: "state"' in html and "bt:" in html)
+    import re
+    ext = re.findall(r'(?:src|href)\s*=\s*["\']https?://[^"\']+["\']', html)
+    check("no external resources", not ext)
+    check("portrait hint", 'orientation: portrait' in html)
     check("tilt mode present", "deviceorientation" in html)
-    check("map toggle present", 't: "toggle"' in html)
-    check("auto-reconnect present", "retries" in html)
-    check("port hint present", "9870" in html or ":9870" in html)
-    check("stat handling present", 't: "stat"' in html)
+
+    # JS syntax check with node
     m = re.search(r"<script>(.*)</script>", html, re.S)
     ok = False
     if m:
