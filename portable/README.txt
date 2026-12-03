@@ -1,9 +1,9 @@
-Ringx 0.2.0 — Keyboard + Phone Racing Controller (Portable Edition)
+Ringx 0.4.0 — Keyboard + Phone Racing Controller (Portable Edition)
 ====================================================================
 
 Turns your keyboard — or your PHONE over Wi-Fi — into a smooth analog game
 controller (steering ramps, S-curve response, anti-deadzone, throttle/brake
-pedals, 32 buttons) and feeds it to a vJoy virtual joystick. Free, offline,
+pedals, up to 128 buttons) and feeds it to a vJoy virtual joystick. Free, offline,
 no account, no subscription. Original clean-room implementation — no code or
 assets from any other product. Works fine on old laptops (dual-core i3, no
 GPU needed), and the phone controller works in any phone browser (Android /
@@ -53,6 +53,8 @@ USE — PHONE AS THE CONTROLLER (new in 0.2.0)
       It shows an address like   192.168.1.5:9870
    3. Open the phone's browser (Chrome/Safari) and type that address.
       The Ringx controller page loads — no app install, nothing to download.
+      (Or install the free RingX Android app on the phone and scan the
+      QR code shown on the dashboard.)
    4. Drive: drag the wheel (or enable TILT and turn the phone like a
       wheel), hold THROTTLE / BRAKE pads, use buttons 1-4.
       MAP on/off button = same as the F8 hotkey.
@@ -61,6 +63,10 @@ USE — PHONE AS THE CONTROLLER (new in 0.2.0)
      networks and press "Allow access". Without this the phone can't
      reach the PC.
    - The phone page auto-reconnects if Wi-Fi blips.
+   - The Android app talks to this PC over a fast local UDP input
+     channel (100 Hz state frames, instant button edges,
+     token-checked); the browser page stays on its WebSocket.
+     Both work against this same server.
    - Keep the phone screen awake (or the page pauses): Settings >
      Developer options > Stay awake while charging, or just tap the
      screen occasionally.
