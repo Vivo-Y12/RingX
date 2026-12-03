@@ -12,7 +12,9 @@ import 'phone_link.dart';
 import 'phone_proto.dart';
 import 'profile.dart';
 import 'shaper.dart';
+import 'vigem.dart';
 import 'vjoy.dart';
+import 'x360.dart';
 
 /// vJoy usage candidates per Ringx axis; the first one the configured device
 /// actually has wins. Defaults match a standard 8-axis vJoy device.
@@ -33,6 +35,13 @@ class MapperEngine extends ChangeNotifier {
 
   final KeyHook _hook = KeyHook();
   Vjoy? _vjoy;
+
+  // ---- Xbox 360 emulation (ViGEm) ----------------------------------------
+
+  Vigem? _vigem;
+  X360Target? _x360;
+  String _x360Note = '';
+
   Timer? _timer;
   StreamSubscription<RawKeyEvent>? _keySub;
 
@@ -85,6 +94,15 @@ class MapperEngine extends ChangeNotifier {
   /// Human-readable vJoy state ('driver missing', 'device busy', ...).
   String get vjoyNote => _vjoyNote;
 
+  /// True when a virtual Xbox 360 pad is plugged in through ViGEm.
+  bool get x360Active => _x360 != null;
+
+  /// Human-readable X360 emulation state ('', 'driver missing', ...).
+  String get x360Note => _x360Note;
+
+  /// True when the ViGEm client DLL loaded (driver may still be missing).
+  bool get vigemAvailable => _vigem != null;
+
   /// Mapping active? (the F8 hotkey toggles this).
   bool get enabled => _enabled;
 
@@ -136,6 +154,8 @@ class MapperEngine extends ChangeNotifier {
     if (_hookOk) _keySub = _hook.events.listen(_onKey);
     _vjoy = Vjoy.tryOpen();
     _applyDevice();
+    _vigem = Vigem.tryOpen();
+    _applyX360();
     _restartTimer();
     if (profile.phoneEnabled) unawaited(_startPhone());
     notifyListeners();
@@ -147,6 +167,7 @@ class MapperEngine extends ChangeNotifier {
     _keySub?.cancel();
     _hook.dispose();
     _releaseDevice();
+    _releaseX360();
     unawaited(_stopPhone());
     _templatesFromPhone.close();
     super.dispose();
@@ -162,6 +183,7 @@ class MapperEngine extends ChangeNotifier {
     profile = next;
     if (next.deviceId != old.deviceId) _applyDevice();
     if (next.tickMs != old.tickMs) _restartTimer();
+    if (next.x360Enabled != old.x360Enabled) _applyX360();
     if (next.phoneEnabled != old.phoneEnabled) {
       next.phoneEnabled ? unawaited(_startPhone()) : unawaited(_stopPhone());
     }
@@ -244,7 +266,7 @@ class MapperEngine extends ChangeNotifier {
       if (_recentKeys.length > 12) _recentKeys.removeLast();
     }
     ev.down ? _held.add(vk) : _held.remove(vk);
-    if (_enabled && _acquired) {
+    if (_enabled && (_acquired || _x360 != null)) {
       for (final b in profile.bindings) {
         if (b.vk == vk && b.act == Act.button) {
           _setButton(b.button, ev.down);
@@ -270,9 +292,11 @@ class MapperEngine extends ChangeNotifier {
 
   void _setButton(int button, bool pressed) {
     final vjoy = _vjoy;
-    if (vjoy == null || !_acquired) return;
-    vjoy.setBtn(pressed, profile.deviceId, button);
+    final canVjoy = vjoy != null && _acquired;
+    if (!canVjoy && _x360 == null) return; // no output device at all
+    if (canVjoy) vjoy.setBtn(pressed, profile.deviceId, button);
     pressed ? _pressedButtons.add(button) : _pressedButtons.remove(button);
+    _updateX360();
   }
 
   /// Neutralizes outputs immediately (buttons off, axes centered).
@@ -284,6 +308,7 @@ class MapperEngine extends ChangeNotifier {
       s.reset();
     }
     _writeAxes();
+    _updateX360();
   }
 
   /// Public reset used by the dashboard button: neutral + reset vJoy device.
@@ -321,6 +346,7 @@ class MapperEngine extends ChangeNotifier {
       _releasePhoneButtons();
     }
     _writeAxes();
+    _updateX360();
     _notifyThrottled();
   }
 
@@ -349,6 +375,8 @@ class MapperEngine extends ChangeNotifier {
         notifyListeners(); // name lands on the dashboard
       case StatMsg():
         break; // phone-bound; the receiver ignores it
+      case NetMsg():
+        break; // phone-bound; the UDP channel is handled inside PhoneLink
       case TemplateMsg(:final template):
         _templatesFromPhone.add(template);
         notifyListeners();
@@ -432,6 +460,10 @@ class MapperEngine extends ChangeNotifier {
   (bool, String?) setPhoneEnabled(bool value) =>
       applyProfile(profile.copyWith(phoneEnabled: value));
 
+  /// Toggles Xbox 360 emulation (and persists it in the profile).
+  (bool, String?) setX360Enabled(bool value) =>
+      applyProfile(profile.copyWith(x360Enabled: value));
+
   AxisConfig _axisCfg(AxisId a) => profile.axes[a] ?? const AxisConfig();
 
   double _steerTarget() {
@@ -458,6 +490,65 @@ class MapperEngine extends ChangeNotifier {
     _writeAxis(vjoy, id, AxisId.steer, steerOut, centered: true);
     _writeAxis(vjoy, id, AxisId.throttle, throttleOut, centered: false);
     _writeAxis(vjoy, id, AxisId.brake, brakeOut, centered: false);
+  }
+
+  // ---- Xbox 360 emulation ------------------------------------------------
+
+  /// Plugs the virtual pad in/out per the profile. Missing ViGEmClient.dll
+  /// or the ViGEmBus driver leaves a note for the UI and changes nothing
+  /// else — vJoy keeps working either way.
+  void _applyX360() {
+    _releaseX360();
+    if (!profile.x360Enabled) {
+      _x360Note = '';
+      return;
+    }
+    final vigem = _vigem;
+    if (vigem == null) {
+      _x360Note = 'ViGEm client not found (ViGEmBus driver not installed).';
+      return;
+    }
+    final (target, why) = X360Target.connect(vigem);
+    if (target == null) {
+      _x360Note = why ?? 'Xbox 360 emulation unavailable.';
+      return;
+    }
+    _x360 = target;
+    _x360Note = 'Xbox 360 pad active (ViGEm).';
+    _updateX360();
+  }
+
+  void _releaseX360() {
+    final target = _x360;
+    _x360 = null;
+    if (target != null) {
+      try {
+        target.dispose();
+      } on ArgumentError {
+        // DLL was torn down underneath us; nothing to release
+      }
+    }
+  }
+
+  /// Pushes one full report to the virtual pad from the live state.
+  void _updateX360() {
+    final target = _x360;
+    if (target == null) return;
+    final fields = X360Report.fromState(
+      steer: steerOut,
+      throttle: throttleOut,
+      brake: brakeOut,
+      buttons: _pressedButtons,
+    );
+    target.update(X360Update(
+      buttons: fields.buttons,
+      leftTrigger: fields.leftTrigger,
+      rightTrigger: fields.rightTrigger,
+      thumbLX: fields.thumbLX,
+      thumbLY: fields.thumbLY,
+      thumbRX: fields.thumbRX,
+      thumbRY: fields.thumbRY,
+    ));
   }
 
   void _writeAxis(Vjoy vjoy, int id, AxisId axis, double out,

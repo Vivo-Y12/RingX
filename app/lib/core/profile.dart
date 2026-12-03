@@ -28,6 +28,8 @@ class Binding {
 
   /// Windows virtual-key code.
   final int vk;
+
+  /// What the key does.
   final Act act;
 
   /// vJoy button number 1..128 when [act] is [Act.button].
@@ -55,6 +57,7 @@ class Profile {
     this.toggleVk = 0x77, // F8
     this.phoneEnabled = true,
     this.phonePort = 9870,
+    this.x360Enabled = false,
     this.axes = const {
       AxisId.steer: AxisConfig(attackMs: 350, decayMs: 180),
       AxisId.throttle: AxisConfig(attackMs: 250, decayMs: 120),
@@ -74,6 +77,11 @@ class Profile {
   /// Requested phone-link port (binds port..port+20 on busy).
   final int phonePort;
 
+  /// Also emulate an Xbox 360 controller through ViGEm (needs the ViGEmBus
+  /// driver). Runs alongside the vJoy output; games that only see XInput
+  /// pads can then be driven directly.
+  final bool x360Enabled;
+
   final Map<AxisId, AxisConfig> axes;
   final List<Binding> bindings;
 
@@ -84,6 +92,7 @@ class Profile {
     int? toggleVk,
     bool? phoneEnabled,
     int? phonePort,
+    bool? x360Enabled,
     Map<AxisId, AxisConfig>? axes,
     List<Binding>? bindings,
   }) =>
@@ -94,6 +103,7 @@ class Profile {
         toggleVk: toggleVk ?? this.toggleVk,
         phoneEnabled: phoneEnabled ?? this.phoneEnabled,
         phonePort: phonePort ?? this.phonePort,
+        x360Enabled: x360Enabled ?? this.x360Enabled,
         axes: axes ?? this.axes,
         bindings: bindings ?? this.bindings,
       );
@@ -105,6 +115,7 @@ class Profile {
         'toggleVk': toggleVk,
         'phoneEnabled': phoneEnabled,
         'phonePort': phonePort,
+        'x360Enabled': x360Enabled,
         'axes': {
           'steer': axes[AxisId.steer]?.toJson(),
           'throttle': axes[AxisId.throttle]?.toJson(),
@@ -126,6 +137,9 @@ class Profile {
           ? json['phoneEnabled'] as bool
           : true,
       phonePort: _clampInt(json['phonePort'], 1024, 65535, 9870),
+      x360Enabled: json['x360Enabled'] is bool
+          ? json['x360Enabled'] as bool
+          : false,
       axes: {
         AxisId.steer: rawAxes is Map
             ? AxisConfig.fromJson(rawAxes['steer'] ?? const {})
