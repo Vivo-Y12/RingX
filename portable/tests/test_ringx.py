@@ -28,8 +28,9 @@ from ringx_app.keyhook import KeyHook  # noqa: E402
 from ringx_app.profile import (AXES, Binding, Profile, ProfileStore,  # noqa: E402
                                vk_name)
 from ringx_app.shaper import AxisConfig, AxisShaper  # noqa: E402
-from ringx_app.vjoy import (STAT_FREE, USAGE_X, USAGE_Y, USAGE_Z,  # noqa: E402
-                            axis_name)
+from ringx_app.vjoy import (STAT_FREE, USAGE_RX, USAGE_RY, USAGE_RZ,  # noqa: E402
+                            USAGE_SL0, USAGE_SL1, USAGE_X, USAGE_Y,
+                            USAGE_Z, axis_name)
 
 PASS = 0
 
@@ -159,9 +160,10 @@ def _start_xvfb(display=":7199"):
 class FakeVjoy:
     """Records writes; mimics the vjoy.Vjoy surface used by Engine."""
 
-    def __init__(self):
+    def __init__(self, axes=(USAGE_X, USAGE_Y, USAGE_Z)):
         self.enabled = True
         self.version = 0x214
+        self.axes = tuple(axes)
         self.axis_writes = []
         self.btn_writes = []
         self.calls = []
@@ -180,7 +182,7 @@ class FakeVjoy:
         self.calls.append(("reset", device_id))
 
     def axis_exists(self, device_id, usage):
-        return usage in (USAGE_X, USAGE_Y, USAGE_Z)
+        return usage in self.axes
 
     def axis_range(self, device_id, usage):
         return 0x1, 0x8000
@@ -752,6 +754,69 @@ def test_phone_buttons_128():
           and all(1 <= b <= 128 for p, d, b in vjoy.btn_writes))
 
 
+# --- phone: custom axes (ax1..ax4 faders) -----------------------------------
+
+def test_phone_aux_axes():
+    print("phone custom axes:")
+    import time as _t
+    vjoy = FakeVjoy(axes=(USAGE_X, USAGE_Y, USAGE_Z, USAGE_RX, USAGE_RY,
+                          USAGE_RZ, USAGE_SL0, USAGE_SL1))
+    store = ProfileStore(os.path.join(tempfile.mkdtemp(), "p.json"))
+    eng = Engine(store, Profile.defaults(), vjoy=vjoy, hook=FakeHook())
+    eng.start()
+    eng.set_enabled(True)
+
+    check("aux axes claim the free vJoy usages",
+          eng.aux_usages == {"ax1": USAGE_RX, "ax2": USAGE_RY,
+                             "ax3": USAGE_RZ, "ax4": USAGE_SL0})
+
+    eng.on_phone_event("state", {"s": 0, "th": 0, "br": 0, "bt": [],
+                                 "ax": [0.5, 1.0, 0.25, 9]})
+    eng.tick(20)
+    w = {u: v for v, d, u in vjoy.axis_writes}
+    check("ax1 fader writes its usage at mid-scale", w[USAGE_RX] == 0x4000)
+    check("ax2 full fader writes full scale", w[USAGE_RY] == 0x8000)
+    check("ax3 quarter fader writes quarter scale", w[USAGE_RZ] == 8193)
+    check("ax4 out-of-range value clamps to full scale",
+          w[USAGE_SL0] == 0x8000)
+
+    # back-compat: a frame without "ax" reads as all-zero axes
+    eng.on_phone_event("state", {"s": 0, "th": 0, "br": 0, "bt": []})
+    eng.tick(20)
+    w = {u: v for v, d, u in vjoy.axis_writes}
+    check("missing ax field reads as zeros",
+          w[USAGE_RX] == 1 and w[USAGE_RY] == 1
+          and w[USAGE_RZ] == 1 and w[USAGE_SL0] == 1)
+
+    # junk entries are clamped to 0, over-long lists cut to four
+    eng.on_phone_event("state", {"s": 0, "th": 0, "br": 0, "bt": [],
+                                 "ax": ["x", None, 0.2, 5, 7, 9]})
+    eng.tick(20)
+    w = {u: v for v, d, u in vjoy.axis_writes}
+    check("junk ax entries clamped, extras cut",
+          w[USAGE_RX] == 1 and w[USAGE_RY] == 1
+          and w[USAGE_RZ] == round(1 + 0x7FFF * 0.2)
+          and w[USAGE_SL0] == 0x8000)
+
+    # a stale phone zeroes the custom axes (same rule as the pedals)
+    eng._phone["fresh_until"] = _t.monotonic() - 1.0
+    eng.tick(20)
+    w = {u: v for v, d, u in vjoy.axis_writes}
+    check("stale phone zeroes the custom axes",
+          w[USAGE_RX] == 1 and w[USAGE_SL0] == 1)
+
+    # odd device: custom axes skip usages the main axes already claimed
+    vjoy2 = FakeVjoy(axes=(USAGE_X, USAGE_Y, USAGE_Z, USAGE_RY, USAGE_RZ,
+                           USAGE_SL0))
+    eng2 = Engine(ProfileStore(os.path.join(tempfile.mkdtemp(), "p2.json")),
+                   Profile.defaults(), vjoy=vjoy2, hook=FakeHook())
+    eng2.start()
+    check("aux usages never collide with main axes",
+          eng2.aux_usages == {"ax1": USAGE_RY, "ax2": USAGE_RZ,
+                              "ax3": USAGE_SL0}
+          and "ax4" not in eng2.aux_usages)
+
+
 # --- phone: websocket server protocol --------------------------------------
 
 class WsClient:
@@ -1243,6 +1308,7 @@ if __name__ == "__main__":
     test_engine()
     test_phone_engine()
     test_phone_buttons_128()
+    test_phone_aux_axes()
     test_wsserver()
     test_discovery()
     test_phone_html()
