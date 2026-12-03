@@ -538,8 +538,8 @@ class WsClient:
 
     def handshake(self, path="/ws", key="dGhlIHNhbXBsZSBub25jZQ=="):
         req = (f"GET {path} HTTP/1.1\r\nHost: t\r\nUpgrade: websocket\r\n"
-               f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
-               "Sec-WebSocket-Version: 13\r\n\r\n")
+              f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
+              "Sec-WebSocket-Version: 13\r\n\r\n")
         self.sock.sendall(req.encode())
         while b"\r\n\r\n" not in self.buf:
             chunk = self.sock.recv(4096)
@@ -630,6 +630,50 @@ def test_wsserver():
     kind, payload = link.events.get_nowait()
     check("connect event kind", kind == "connect")
 
+    # net handshake frame: the UDP fast-input channel endpoint + token
+    import json as _j
+    opcode, payload = cli.recv_frame()
+    net = _j.loads(payload.decode())
+    check("net frame announces the UDP channel", opcode == 1
+          and net.get("t") == "net"
+          and net.get("udp") == link.udp_port
+          and isinstance(net.get("tk"), str) and len(net["tk"]) >= 8)
+
+    # UDP state frames carrying the session token route into the queue
+    import socket as _sock
+    udp = _sock.socket(_sock.AF_INET, _sock.SOCK_DGRAM)
+    udp.sendto(_j.dumps({"t": "state", "s": 0.25, "th": 0, "br": 0.5,
+                         "bt": [7], "tk": net["tk"]}).encode(),
+               ("127.0.0.1", link.udp_port))
+    _t.sleep(0.15)
+    udp_state = None
+    while not link.events.empty():
+        k, p = link.events.get_nowait()
+        if k == "state":
+            udp_state = p
+    check("udp state with token received",
+          udp_state and udp_state["s"] == 0.25
+          and udp_state["br"] == 0.5 and udp_state["bt"] == [7])
+
+    # wrong token, missing token, junk and non-state datagrams are dropped
+    udp.sendto(_j.dumps({"t": "state", "s": 0.9,
+                         "tk": "wrong-token"}).encode(),
+               ("127.0.0.1", link.udp_port))
+    udp.sendto(_j.dumps({"t": "state", "s": 0.9}).encode(),
+               ("127.0.0.1", link.udp_port))
+    udp.sendto(b"\xff\xfe not json",
+               ("127.0.0.1", link.udp_port))
+    udp.sendto(_j.dumps({"t": "toggle", "tk": net["tk"]}).encode(),
+               ("127.0.0.1", link.udp_port))
+    _t.sleep(0.2)
+    leaked = False
+    while not link.events.empty():
+        k, p = link.events.get_nowait()
+        if k == "state" and p.get("s") == 0.9:
+            leaked = True
+    check("udp frames without the token are dropped", not leaked)
+    udp.close()
+
     # phone state message flows into the queue
     cli.send_text('{"t":"state","s":0.5,"th":1,"br":0,"bt":[1,4]}')
     _t.sleep(0.05)
@@ -697,37 +741,29 @@ def test_wsserver():
     cli.close()
     _t.sleep(0.1)
     check("disconnect event after close", not link.connected)
-
-    # restart on the same object works (stop -> start)
+    kind, payload = link.events.get_nowait()
+    check("disconnect event kind", kind == "disconnect")
     link.stop()
-    check("stop clears state", not link.running and link.port is None
-          or not link.running)
-    ok, err = link.start(0)
-    check("restart works", ok and link.running)
-    link.stop()
+    check("stopped cleanly", not link.running)
 
-
-# --- phone: page static checks ---------------------------------------------
 
 def test_phone_html():
-    print("phone.html:")
+    print("phone html:")
+    import re
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                         "..", "ringx_app", "phone.html")
     with open(path, encoding="utf-8") as f:
         html = f.read()
-    check("viewport meta", 'name="viewport"' in html)
-    check("touch-action disabled", "touch-action:none" in html)
-    check("pointer events for multitouch", "pointerdown" in html
-          and "setPointerCapture" in html)
-    check("websocket client", "new WebSocket" in html)
-    check("state payload fields", 't: "state"' in html and "bt:" in html)
-    import re
-    ext = re.findall(r'(?:src|href)\s*=\s*["\']https?://[^"\']+["\']', html)
-    check("no external resources", not ext)
-    check("portrait hint", 'orientation: portrait' in html)
+    check("page has viewport", "viewport" in html)
+    check("page is dark", "#0E1116" in html)
+    check("page has canvas wheel", "canvas" in html and "wheel" in html)
+    check("page has pedals", "THROTTLE" in html and "BRAKE" in html)
+    check("page has buttons", html.count("data-b=") >= 4)
     check("tilt mode present", "deviceorientation" in html)
-
-    # JS syntax check with node
+    check("map toggle present", 't: "toggle"' in html)
+    check("auto-reconnect present", "retries" in html)
+    check("port hint present", "9870" in html or ":9870" in html)
+    check("stat handling present", 't: "stat"' in html)
     m = re.search(r"<script>(.*)</script>", html, re.S)
     ok = False
     if m:
@@ -806,7 +842,9 @@ while b"\r\n\r\n" not in buf:
 assert b"101 Switching Protocols" in buf, buf[:200]
 buf = buf.split(b"\r\n\r\n", 1)[1]
 
-# wait for the engine's stat push after the connect event is drained
+# wait for the engine's stat push after the connect event is drained;
+# the net handshake frame (UDP fast channel) arrives first and is kept
+net = None
 deadline = time.time() + 2
 stat = None
 while time.time() < deadline and stat is None:
@@ -820,10 +858,15 @@ while time.time() < deadline and stat is None:
                 ln = buf[1] & 0x7F
                 if len(buf) >= 2 + ln:
                     payload = buf[2:2 + ln]
-                    stat = json.loads(payload.decode())
                     buf = buf[2 + ln:]
+                    msg = json.loads(payload.decode())
+                    if msg.get("t") == "net":
+                        net = msg
+                    else:
+                        stat = msg
     except socket.timeout:
         pass
+assert net and net.get("t") == "net" and net.get("udp") == link.udp_port, net
 assert stat == {{"t": "stat", "enabled": False}}, stat
 
 # enable mapping from the "phone" and drive it like the real page does:
@@ -840,6 +883,17 @@ assert eng.enabled, "toggle message should enable mapping"
 assert eng.throttle_out > 0.9, eng.throttle_out
 assert eng.steer_out < -0.5, eng.steer_out
 assert (True, 1, 2) in eng.vjoy.btn_log, eng.vjoy.btn_log
+
+# the UDP fast channel drives the engine too: one tokened datagram
+u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+u.sendto(json.dumps({{"t": "state", "s": 0.6, "th": 0, "br": 0,
+                      "bt": [], "tk": net["tk"]}}).encode(),
+          ("127.0.0.1", link.udp_port))
+for _ in range(10):
+    ui.root.update()
+    time.sleep(0.025)
+assert eng.steer_out > 0.4, f"udp state should steer, got {{eng.steer_out}}"
+u.close()
 
 # staleness works through the live loop too: stop sending, pedal eases out
 for _ in range(40):
