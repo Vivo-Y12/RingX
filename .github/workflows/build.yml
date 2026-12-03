@@ -11,10 +11,17 @@ env:
   # instead of shipping an unverified driver.
   VJOY_URL: https://github.com/jshafer817/vJoy/releases/download/v2.1.9.1/vJoySetup.exe
   VJOY_SHA256: f103ced4e7ff7ccb49c8415a542c56768ed4da4fea252b8f4ffdac343074654a
+  # Official ViGEmBus 1.22.0 driver (nefarius/ViGEmBus release asset) for
+  # the optional Xbox 360 controller emulation. Same pinning rule.
+  VIGEMBUS_URL: https://github.com/nefarius/ViGEmBus/releases/download/v1.22.0/ViGEmBus_1.22.0_x64_x86_arm64.exe
+  VIGEMBUS_SHA256: 89220a7865076b342892f98865f3499fb7c4cfd673159e89d352c360fd014c6a
+  # ViGEm Client SDK source (MIT), built into ViGEmClient.dll in CI so the
+  # app always ships a verifiable, driver-matching client library.
+  VIGEMCLIENT_COMMIT: b66d02d57e32cc8595369c53418b843e958649b4
 
 jobs:
   tests:
-    name: Portable test suite (80 checks)
+    name: Portable test suite (83 checks)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,7 +69,31 @@ jobs:
           }
           Write-Host "vJoy 2.1.9.1 driver verified: $hash"
 
-      - name: Build RingX-Setup-0.3.0.exe (Inno Setup 6, preinstalled on the runner)
+      - name: Fetch the official ViGEmBus 1.22.0 driver (SHA-256 verified)
+        working-directory: .
+        shell: pwsh
+        run: |
+          curl.exe -L --fail -o "installer\drivers\ViGEmBus_1.22.0_x64_x86_arm64.exe" "$env:VIGEMBUS_URL"
+          $hash = (Get-FileHash -Algorithm SHA256 "installer\drivers\ViGEmBus_1.22.0_x64_x86_arm64.exe").Hash.ToLower()
+          if ($hash -ne $env:VIGEMBUS_SHA256) {
+            throw "ViGEmBus driver SHA-256 mismatch: got $hash, expected $env:VIGEMBUS_SHA256"
+          }
+          Write-Host "ViGEmBus 1.22.0 driver verified: $hash"
+
+      - name: Build ViGEmClient.dll (Xbox 360 emulation, pinned official source)
+        working-directory: .
+        shell: pwsh
+        run: |
+          git clone --quiet https://github.com/nefarius/ViGEmClient.git vigem-src
+          git -C vigem-src checkout --quiet $env:VIGEMCLIENT_COMMIT
+          cmake -S vigem-src -B vigem-src\build -DViGEmClient_DLL=ON
+          cmake --build vigem-src\build --config Release
+          Copy-Item "vigem-src\build\Release\ViGEmClient.dll" `
+            "app\build\windows\x64\runner\Release\ViGEmClient.dll" -Force
+          Get-Item "app\build\windows\x64\runner\Release\ViGEmClient.dll" | `
+            Select-Object Name, Length
+
+      - name: Build RingX-Setup-0.4.0.exe (Inno Setup 6, preinstalled on the runner)
         working-directory: .
         run: iscc installer\RingX.iss
 
@@ -70,7 +101,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: RingX-setup-windows
-          path: dist\RingX-Setup-0.3.0.exe
+          path: dist\RingX-Setup-0.4.0.exe
           if-no-files-found: error
 
   android-apk:
