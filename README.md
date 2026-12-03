@@ -114,7 +114,7 @@ The dashboard should say **"vJoy device 1 acquired"** and **"keyboard hook
 active"**. To connect your phone: enable the phone controller in the
 Settings tab, scan the QR code, drive.
 
-Self-check: `python tests\test_ringx.py` — 100 checks, runs on any OS with
+Self-check: `python tests\test_ringx.py` — 109 checks, runs on any OS with
 plain Python 3. The app's Dart tests run with `cd app && flutter test`.
 
 ## Features
@@ -127,9 +127,9 @@ plain Python 3. The app's Dart tests run with `cd app && flutter test`.
   selector with momentary 150 ms presses, carbon-look paddle shifters,
   thumbsticks, d-pad, latching toggle switches, rocker switches (vertical +
   horizontal momentary two-way, truck range/splitter style), faders bound to
-  throttle or brake, tilt steering **and tilt pedals** (vertical tilt = gas /
-  brake) — all with calibration. Steering supports up to **900°** lock to
-  lock.
+  throttle, brake or custom axes, tilt steering **and tilt pedals** (vertical
+  tilt = gas / brake) — all with calibration. Steering supports up to
+  **900°** lock to lock.
 - **Ultra-low-latency link** — the APK drives the receiver over a fast local
   **UDP input channel**: 100 Hz state frames, button edges sent the instant
   they happen, token-authenticated so only your paired phone counts. The
@@ -139,6 +139,12 @@ plain Python 3. The app's Dart tests run with `cd app && flutter test`.
   emulate a real Xbox 360 pad through ViGEm (Settings toggle; the ViGEmBus
   driver is offered by the installer). Games that only see XInput pads work
   out of the box; steering → left stick, throttle/brake → triggers.
+- **Custom axes** — every fader can drive `ax1`–`ax4` instead of throttle or
+  brake. The receiver maps them onto the vJoy axes the pedals left free
+  (Rx/Ry/Rz/Slider0 on a standard 8-axis device), and `ax1`/`ax2` also drive
+  the Xbox 360 right thumbstick. The values ride the state frames as an
+  optional `ax` array, so older receivers and the browser page keep working
+  unchanged.
 - **Truck switch panel** — the built-in Truck layout ships a full second
   page: AWD, 4x4, center/front/rear diff locks, cruise control, traction
   control, hill start assist, lift axle, ignition, high beams, fog lights,
@@ -190,7 +196,7 @@ RingX/
 ├── portable/            Python portable edition (stdlib only)
 │   ├── ringx_app/       engine, shaper, hook, ws server + discovery,
 │   │                    QR pairing code, phone.html
-│   └── tests/           100-check self-test suite
+│   └── tests/           109-check self-test suite
 ├── installer/           RingX.iss — Inno Setup installer script
 └── .github/workflows/   CI: tests + Windows installer + Android APK
 ```
