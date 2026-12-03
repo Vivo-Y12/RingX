@@ -443,7 +443,7 @@ ui.root.update()
 ui._on_close()
 print("UI-OK")
 '''.format(root=os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                            ".."))
+                             ".."))
     with open(script, "w", encoding="utf-8") as f:
         f.write(code)
 
