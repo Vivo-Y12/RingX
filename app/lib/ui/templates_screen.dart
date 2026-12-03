@@ -309,7 +309,8 @@ class _PagePreviewPainter extends CustomPainter {
             accent.withValues(alpha: 0.22),
           ElKind.stick => const Color(0x3358A6FF),
           ElKind.prnd || ElKind.shift => const Color(0x3346A758),
-          ElKind.dpad || ElKind.toggle => const Color(0x3346A758),
+          ElKind.dpad || ElKind.toggle || ElKind.rocker =>
+            const Color(0x3346A758),
           ElKind.slider => const Color(0x333DDC6A),
           ElKind.button => const Color(0x331A1D23),
         };
@@ -322,7 +323,8 @@ class _PagePreviewPainter extends CustomPainter {
           ElKind.pedalBrake => accent,
           ElKind.stick => const Color(0xFF58A6FF),
           ElKind.prnd || ElKind.shift => const Color(0xFF46A758),
-          ElKind.dpad || ElKind.toggle => const Color(0xFF46A758),
+          ElKind.dpad || ElKind.toggle || ElKind.rocker =>
+            const Color(0xFF46A758),
           ElKind.slider => const Color(0xFF3DDC6A),
           ElKind.button => const Color(0xFF3A404D),
         };
