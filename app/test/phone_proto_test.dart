@@ -35,7 +35,7 @@ void main() {
 
     test('template frame passes raw json through', () {
       final msg = PhoneMsg.tryDecode(
-          '{"t":"tpl","tpl":{"name":"Racing","pages":[{"name":"P1","elements":[]}]}');
+          '{"t":"tpl","tpl":{"name":"Racing","pages":[{"name":"P1","elements":[]}]}}');
       final t = msg! as TemplateMsg;
       final parsed = Template.tryParse(t.template);
       expect(parsed, isNotNull);
@@ -76,7 +76,7 @@ void main() {
 
     test('state frames may carry the UDP session token', () {
       final msg = PhoneMsg.tryDecode(
-              '{"t":"state","s":0.1,"th":0,"br":0,"bt":[],"tk":"feed"}')!
+          '{"t":"state","s":0.1,"th":0,"br":0,"bt":[],"tk":"feed"}')!
           as PhoneStateMsg;
       expect(msg.token, 'feed');
       expect(msg.encode(), contains('"tk":"feed"'));
@@ -91,7 +91,7 @@ void main() {
 
     test('state frames may carry custom axes', () {
       final msg = PhoneMsg.tryDecode(
-              '{"t":"state","s":0,"th":0,"br":0,"bt":[],"ax":[0.5,1,0.25,9]}')!
+          '{"t":"state","s":0,"th":0,"br":0,"bt":[],"ax":[0.5,1,0.25,9]}')!
           as PhoneStateMsg;
       expect(msg.aux, [0.5, 1.0, 0.25, 1.0]); // clamped to 0..1
       expect(msg.encode(), contains('"ax":[0.5,1.0,0.25,1.0]'));
@@ -107,7 +107,7 @@ void main() {
       expect(junk.aux, [1.0, 0.2]);
       // A non-list ax field reads as no custom axes at all.
       final notList = PhoneMsg.tryDecode(
-              '{"t":"state","s":0,"th":0,"br":0,"bt":[],"ax":"junk"}')!
+          '{"t":"state","s":0,"th":0,"br":0,"bt":[],"ax":"junk"}')!
           as PhoneStateMsg;
       expect(notList.aux, isEmpty);
     });

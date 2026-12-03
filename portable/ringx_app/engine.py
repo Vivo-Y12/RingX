@@ -322,7 +322,7 @@ class Engine:
     @property
     def steer_out(self):
         return AxisShaper.shape(self._shapers["steer"].value,
-                                self.profile.axes["steer"])
+                                 self.profile.axes["steer"])
 
     @property
     def throttle_out(self):
@@ -349,8 +349,7 @@ class Engine:
         self._write_axis(vjoy, dev, "steer", self.steer_out, centered=True)
         self._write_axis(vjoy, dev, "throttle", self.throttle_out,
                          centered=False)
-        self._write_axis(vjoy, dev, "brake", self.brake_out,
-                         centered=False)
+        self._write_axis(vjoy, dev, "brake", self.brake_out, centered=False)
         aux = self.aux_out
         for i, axis in enumerate(AUX_CANDIDATES):
             self._write_aux_axis(vjoy, dev, axis, aux[i])
