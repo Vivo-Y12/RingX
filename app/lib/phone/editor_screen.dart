@@ -1167,24 +1167,28 @@ class _PropsSheet extends StatelessWidget {
               ],
             ),
           if (e.kind == ElKind.slider)
-            Row(
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                const Text('Fader drives', style: TextStyle(fontSize: 11)),
-                const SizedBox(width: 10),
-                ChoiceChip(
-                  label: const Text('Throttle', style: TextStyle(fontSize: 11)),
-                  selected: e.axis == 'throttle',
-                  visualDensity: VisualDensity.compact,
-                  onSelected: (_) =>
-                      onChangeEnd(e.copyWith(axis: 'throttle')),
-                ),
-                const SizedBox(width: 6),
-                ChoiceChip(
-                  label: const Text('Brake', style: TextStyle(fontSize: 11)),
-                  selected: e.axis == 'brake',
-                  visualDensity: VisualDensity.compact,
-                  onSelected: (_) => onChangeEnd(e.copyWith(axis: 'brake')),
-                ),
+                const Text('Fader drives',
+                    style: TextStyle(fontSize: 11)),
+                for (final (value, label) in const [
+                  ('throttle', 'Throttle'),
+                  ('brake', 'Brake'),
+                  ('ax1', 'Ax 1'),
+                  ('ax2', 'Ax 2'),
+                  ('ax3', 'Ax 3'),
+                  ('ax4', 'Ax 4'),
+                ])
+                  ChoiceChip(
+                    label: Text(label, style: const TextStyle(fontSize: 11)),
+                    selected: e.axis == value,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) =>
+                        onChangeEnd(e.copyWith(axis: value)),
+                  ),
               ],
             ),
         ],
