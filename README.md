@@ -23,9 +23,12 @@ behavior across all of them:
 
 The phone app pairs with the receiver by **scanning the QR code** on the PC
 dashboard (or "Find PC" UDP discovery on the LAN, or typing the address), then
-drives it over WebSocket at ~20 Hz. A plain **browser controller page** is also
-served by the receiver at the same address — so any phone works, with or
-without the APK.
+drives it over a **fast local UDP input channel** (fire-and-forget state
+frames at 100 Hz with instant button edges; a low-rate WebSocket keepalive
+stays as the fallback, and the whole handshake needs no port forwarding). A
+plain **browser controller page** is also served by the receiver at the same
+address — so any phone works, with or without the APK (the browser uses the
+WebSocket path).
 
 ## Download the ready-made builds (no build tools needed)
 
@@ -35,7 +38,7 @@ in the cloud. Get the results:
 1. Open this repo on GitHub → **Actions** tab → click the latest **Build RingX** run.
 2. Scroll to **Artifacts** at the bottom of the run page.
 3. Download:
-   - `RingX-setup-windows` — one-click installer (`RingX-Setup-0.3.0.exe`),
+   - `RingX-setup-windows` — one-click installer (`RingX-Setup-0.4.0.exe`),
      with an optional bundled vJoy driver install
    - `RingX-controller-android` — the phone controller APK (install it on any
      Android 7+ phone; signed with a CI-generated key, so sideload "unknown
@@ -59,6 +62,7 @@ Artifacts expire after 90 days — just re-run the workflow to refresh them.
 |---|---|
 | OS | Windows 10 / 11 (x64) |
 | Driver | [vJoy 2.1.9+](https://github.com/jshafer817/vJoy/releases) — bundled inside the `RingX-setup-windows` installer; otherwise download and run it once, then reboot |
+| Optional | [ViGEmBus 1.22](https://github.com/nefarius/ViGEmBus) — only for **Xbox 360 controller emulation** (Settings → "Xbox 360 controller emulation"); also bundled in the installer |
 | vJoy device | Device 1 with X/Y/Z axes (the default) |
 
 RingX picks the axis each game expects: steering → X (fallback RX), throttle →
@@ -79,7 +83,7 @@ python tool\make_icon.py          # generates windows\runner\resources\app_icon.
 flutter pub get
 flutter run -d windows           # dev
 flutter build windows --release  # ringx.exe under build\windows\x64\runner\Release
-iscc ..\installer\RingX.iss      # optional: RingX-Setup-0.3.0.exe in ..\dist
+iscc ..\installer\RingX.iss      # optional: RingX-Setup-0.4.0.exe in ..\dist
 ```
 
 Requires Flutter stable with the "Desktop development with C++" Visual Studio
@@ -109,7 +113,7 @@ The dashboard should say **"vJoy device 1 acquired"** and **"keyboard hook
 active"**. To connect your phone: start the phone server from the dashboard,
 scan the QR code, drive.
 
-Self-check: `python tests\test_ringx.py` — 80 checks, runs on any OS with
+Self-check: `python tests\test_ringx.py` — 83 checks, runs on any OS with
 plain Python 3. The app's Dart tests run with `cd app && flutter test`.
 
 ## Features
@@ -120,8 +124,25 @@ plain Python 3. The app's Dart tests run with `cd app && flutter test`.
   motorsport-style touch wheel (flat-bottom rim, twin spokes, hub badge,
   direct-grab finger tracking, degree readout), analog pedals, PRND gear
   selector with momentary 150 ms presses, carbon-look paddle shifters,
-  thumbsticks, d-pad, latching toggle switches, faders bound to throttle or
-  brake, and tilt steering with calibration.
+  thumbsticks, d-pad, latching toggle switches, rocker switches (vertical +
+  horizontal momentary two-way, truck range/splitter style), faders bound to
+  throttle or brake, tilt steering **and tilt pedals** (vertical tilt = gas /
+  brake) — all with calibration. Steering supports up to **900°** lock to
+  lock.
+- **Ultra-low-latency link** — the APK drives the receiver over a fast local
+  **UDP input channel**: 100 Hz state frames, button edges sent the instant
+  they happen, token-authenticated so only your paired phone counts. The
+  WebSocket stays as a keepalive/fallback and carries control (toggle,
+  templates, pairing).
+- **Xbox 360 controller emulation** — alongside vJoy, the receiver can
+  emulate a real Xbox 360 pad through ViGEm (Settings toggle; the ViGEmBus
+  driver is offered by the installer). Games that only see XInput pads work
+  out of the box; steering → left stick, throttle/brake → triggers.
+- **Truck switch panel** — the built-in Truck layout ships a full second
+  page: AWD, 4x4, center/front/rear diff locks, cruise control, traction
+  control, hill start assist, lift axle, ignition, high beams, fog lights,
+  turn signals, horn, and vertical/horizontal gear-shift rockers. The Gamepad
+  layout adds an L1/R1/L2/R2/L3/R3 + VIEW/START shoulder page.
 - **Professional layout editor (on the phone)** — drag, resize and rotate
   every element with handles; snap-to-grid and center guides; duplicate,
   delete, lock, hide, layer ordering, 6-way alignment, element reset;
@@ -130,14 +151,15 @@ plain Python 3. The app's Dart tests run with `cd app && flutter test`.
   templates (create / rename / duplicate / delete / reset / export /
   import via clipboard). Four factory layouts (Racing / Gamepad / Truck /
   Lite) and safe schema migration — saved v1 layouts keep working.
-- **Calibration screen** — steering range (90–450°), sensitivity, deadzone,
+- **Calibration screen** — steering range (90–900°), sensitivity, deadzone,
   center offset, response curve, auto-center strength, hold-on-release,
   invert, haptic lock ticks, output smoothing; per-pedal sensitivity, travel
   start and hold; tilt range/sensitivity/smoothing/invert. Every setting
   applies to the live input pipeline and persists.
-- **Phone works with every edition** — same WebSocket protocol
-  (`state` / `toggle` / `stat` / `hello` / template sync), same 0.5 s
-  staleness rule; the browser page keeps working when the APK is not around.
+- **Phone works with every edition** — same wire protocol
+  (`state` / `toggle` / `stat` / `hello` / `net` / template sync), same 0.5 s
+  staleness rule; APKs use the UDP fast channel when the receiver offers it
+  and the WebSocket otherwise, so the browser page keeps working too.
 - **Per-axis tuning** — attack time, decay time (auto-center), response curve
   (linear / smooth / aggressive), anti-deadzone floor, steering limit and
   neutral calibration offset.
@@ -155,8 +177,9 @@ plain Python 3. The app's Dart tests run with `cd app && flutter test`.
 ```
 RingX/
 ├── app/                 Flutter app — Windows receiver + Android controller
-│   ├── lib/core/        engine, shaper, profile, vJoy FFI, key hook,
-│   │                    phone link (WS server), protocol, templates, QR, discovery
+│   ├── lib/core/        engine, shaper, profile, vJoy + ViGEm FFI, key hook,
+│   │                    phone link (WS + UDP server), protocol, templates,
+│   │                    QR, discovery, X360 report math
 │   ├── lib/ui/          receiver screens (dashboard, templates, mappings, settings)
 │   ├── lib/phone/       controller screens (connect, drive, layout editor)
 │   ├── android/         Android platform (manifest, gradle; icons generated in CI)
