@@ -32,4 +32,10 @@ Third-party components (not covered by the above):
 - vJoyInterface.dll and the vJoy driver are called at runtime via the public
   vJoy SDK interface — Copyright vjoy.sourceforge.net / shaul eizikovich,
   distributed under the vJoy project license (https://github.com/shauleiz/vJoy).
+- ViGEmClient.dll (built from the official source in CI, commit b66d02d) and
+  the optional ViGEmBus driver are used at runtime via the public ViGEm
+  Client SDK interface — Copyright 2017-2023 Nefarius Software Solutions e.U.
+  and Contributors: the client SDK under the MIT license
+  (https://github.com/nefarius/ViGEmClient), the driver under the BSD 3-Clause
+  license (https://github.com/nefarius/ViGEmBus).
 - The `ffi` pub package is distributed under the MIT license by dart.dev.
