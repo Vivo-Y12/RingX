@@ -205,8 +205,9 @@ class PhoneSession extends ChangeNotifier {
   /// (fire-and-forget, no TCP handshake or head-of-line blocking) and falls
   /// back to the WebSocket otherwise. Button edges and the drive loop both
   /// go through here so every input takes the fastest path available.
+  /// [aux] carries the custom-axis faders (ax1..ax4, each 0..1).
   void sendState(double steer, double throttle, double brake,
-      Set<int> buttons) {
+      Set<int> buttons, [List<double> aux = const []]) {
     final udp = _udp;
     final addr = _udpAddr;
     if (udp != null && addr != null && connected) {
@@ -215,7 +216,8 @@ class PhoneSession extends ChangeNotifier {
           throttle: throttle,
           brake: brake,
           buttons: buttons,
-          token: _udpToken);
+          token: _udpToken,
+          aux: aux);
       try {
         udp.send(utf8.encode(msg.encode()), addr, _udpPort);
         return;
@@ -224,16 +226,18 @@ class PhoneSession extends ChangeNotifier {
       }
     }
     send(PhoneStateMsg(
-        steer: steer, throttle: throttle, brake: brake, buttons: buttons));
+        steer: steer, throttle: throttle, brake: brake, buttons: buttons,
+        aux: aux));
   }
 
   /// State push that always takes the WebSocket (slow keepalive while the
   /// UDP channel carries the hot loop — and the only path for receivers
-  /// without UDP).
+  /// without UDP). [aux] carries the custom-axis faders (ax1..ax4).
   void sendStateWs(double steer, double throttle, double brake,
-      Set<int> buttons) {
+      Set<int> buttons, [List<double> aux = const []]) {
     send(PhoneStateMsg(
-        steer: steer, throttle: throttle, brake: brake, buttons: buttons));
+        steer: steer, throttle: throttle, brake: brake, buttons: buttons,
+        aux: aux));
   }
 
   void toggleMapping() => send(const ToggleMsg());

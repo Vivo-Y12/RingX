@@ -132,13 +132,14 @@ class _ControllerScreenState extends State<ControllerScreen> {
         .clamp(0.0, 1.0);
     _lastSteerSent = steer;
     _tickCount++;
+    final aux = _auxValues();
     if (phoneSession.udpActive && _tickCount % 25 != 0) {
       // Hot loop: fire-and-forget UDP. Every 25th tick (~250 ms) one frame
       // still rides the WebSocket, keeping the fallback path warm in case
       // UDP is silently blocked.
-      phoneSession.sendState(steer, thr, brk, inputs.buttons);
+      phoneSession.sendState(steer, thr, brk, inputs.buttons, aux);
     } else {
-      phoneSession.sendStateWs(steer, thr, brk, inputs.buttons);
+      phoneSession.sendStateWs(steer, thr, brk, inputs.buttons, aux);
     }
   }
 
@@ -166,9 +167,17 @@ class _ControllerScreenState extends State<ControllerScreen> {
     // Button edges go out immediately — no 50 ms quantization on taps.
     if (phoneSession.connected) {
       phoneSession.sendState(_lastSteerSent, inputs.gas.value,
-          inputs.brake.value, inputs.buttons);
+          inputs.brake.value, inputs.buttons, _auxValues());
     }
   }
+
+  /// Live custom-axis fader values (ax1..ax4), each 0..1.
+  List<double> _auxValues() => [
+        inputs.aux1.value,
+        inputs.aux2.value,
+        inputs.aux3.value,
+        inputs.aux4.value,
+      ];
 
   // ---- tilt ----------------------------------------------------------------
 
@@ -295,6 +304,24 @@ class _ControllerScreenState extends State<ControllerScreen> {
     );
   }
 
+  /// Fader target per axis value: (live notifier, default label, color).
+  (ValueNotifier<double>, String, Color) _faderTarget(String axis) {
+    switch (axis) {
+      case 'brake':
+        return (inputs.sliderBrake, 'BRK', kRed);
+      case 'ax1':
+        return (inputs.aux1, 'AX 1', kAmber);
+      case 'ax2':
+        return (inputs.aux2, 'AX 2', kAmber);
+      case 'ax3':
+        return (inputs.aux3, 'AX 3', kAmber);
+      case 'ax4':
+        return (inputs.aux4, 'AX 4', kAmber);
+      default:
+        return (inputs.sliderGas, 'THR', kGreen);
+    }
+  }
+
   Widget _elementWidget(TplElement e) {
     switch (e.kind) {
       case ElKind.wheel:
@@ -386,13 +413,12 @@ class _ControllerScreenState extends State<ControllerScreen> {
           ),
         );
       case ElKind.slider:
-        final isBrake = e.axis == 'brake';
-        final notifier = isBrake ? inputs.sliderBrake : inputs.sliderGas;
+        final (notifier, fallbackLabel, color) = _faderTarget(e.axis);
         return SliderWidget(
           value: notifier,
           onValue: (v) => notifier.value = v,
-          label: e.label.isEmpty ? (isBrake ? 'BRK' : 'THR') : e.label,
-          color: isBrake ? kRed : kGreen,
+          label: e.label.isEmpty ? fallbackLabel : e.label,
+          color: color,
           skin: ElementSkins.skinFor(e),
         );
       case ElKind.button:
