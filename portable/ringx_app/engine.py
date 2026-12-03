@@ -20,6 +20,16 @@ AXIS_CANDIDATES = {
     "brake": [USAGE_Z, USAGE_RZ, USAGE_SL1],
 }
 
+# Custom-axis (fader) usage candidates (ax1..ax4), resolved after the three
+# main axes and skipping any usage already claimed, so custom axes never
+# collide with steer/throttle/brake (or each other) on odd devices.
+AUX_CANDIDATES = {
+    "ax1": [USAGE_RX, USAGE_RY],
+    "ax2": [USAGE_RY, USAGE_RZ],
+    "ax3": [USAGE_RZ, USAGE_SL0],
+    "ax4": [USAGE_SL0, USAGE_SL1],
+}
+
 # A phone is considered still connected for this long without packets.
 PHONE_STALE_S = 0.5
 
@@ -45,6 +55,8 @@ class Engine:
         self.note = ""
         self.usages = {}   # axis -> vJoy usage
         self.ranges = {}   # axis -> (min, max)
+        self.aux_usages = {}  # "ax1".."ax4" -> vJoy usage (phone faders)
+        self.aux_ranges = {}  # "ax1".."ax4" -> (min, max)
         self.held = set()
         self.pressed_buttons = set()
         self.recent_keys = []
@@ -53,7 +65,7 @@ class Engine:
         self.phone_link = None
         self.phone_connected = False
         self._phone = {"fresh_until": 0.0, "steer": 0.0, "throttle": 0.0,
-                       "brake": 0.0}
+                       "brake": 0.0, "aux": [0.0, 0.0, 0.0, 0.0]}
         self._phone_buttons = set()
 
     # ---- lifecycle ---------------------------------------------------------
@@ -87,6 +99,8 @@ class Engine:
         self._release_device()
         self.usages.clear()
         self.ranges.clear()
+        self.aux_usages.clear()
+        self.aux_ranges.clear()
         vjoy, dev = self.vjoy, self.profile.device_id
         if vjoy is None:
             self.note = ("vJoy driver not found - run drivers\\vJoySetup.exe "
@@ -108,6 +122,16 @@ class Engine:
                     if vjoy.axis_exists(dev, usage):
                         self.usages[axis] = usage
                         self.ranges[axis] = vjoy.axis_range(dev, usage)
+                        break
+            # Custom axes claim whatever the main axes left free.
+            for axis, candidates in AUX_CANDIDATES.items():
+                for usage in candidates:
+                    if (usage in self.usages.values()
+                            or usage in self.aux_usages.values()):
+                        continue
+                    if vjoy.axis_exists(dev, usage):
+                        self.aux_usages[axis] = usage
+                        self.aux_ranges[axis] = vjoy.axis_range(dev, usage)
                         break
         elif status == STAT_BUSY:
             self.note = f"vJoy device {dev} is owned by another app."
@@ -181,6 +205,14 @@ class Engine:
         self._phone["steer"] = steer
         self._phone["throttle"] = _clamp01(msg.get("th"))
         self._phone["brake"] = _clamp01(msg.get("br"))
+        # Custom-axis faders (ax1..ax4): absent field -> all zero, junk
+        # entries -> 0, over-long lists cut to four (same clamping rule as
+        # the receiver app).
+        aux = [0.0, 0.0, 0.0, 0.0]
+        if isinstance(msg.get("ax"), list):
+            for i, v in enumerate(msg["ax"][:4]):
+                aux[i] = _clamp01(v)
+        self._phone["aux"] = aux
         self._phone["fresh_until"] = time.monotonic() + PHONE_STALE_S
         buttons = set()
         if isinstance(msg.get("bt"), list):
@@ -290,7 +322,7 @@ class Engine:
     @property
     def steer_out(self):
         return AxisShaper.shape(self._shapers["steer"].value,
-                                 self.profile.axes["steer"])
+                                self.profile.axes["steer"])
 
     @property
     def throttle_out(self):
@@ -302,6 +334,14 @@ class Engine:
         return AxisShaper.shape(self._shapers["brake"].value,
                                 self.profile.axes["brake"])
 
+    @property
+    def aux_out(self):
+        """Custom fader axes (ax1..ax4, 0..1 each). Zero when mapping is off
+        or the phone went stale - same rule as the phone pedals."""
+        if not (self.enabled and self._phone_fresh()):
+            return [0.0, 0.0, 0.0, 0.0]
+        return [max(0.0, min(1.0, v)) for v in self._phone["aux"]]
+
     def _write_axes(self):
         vjoy, dev = self.vjoy, self.profile.device_id
         if vjoy is None or not self.acquired:
@@ -309,7 +349,21 @@ class Engine:
         self._write_axis(vjoy, dev, "steer", self.steer_out, centered=True)
         self._write_axis(vjoy, dev, "throttle", self.throttle_out,
                          centered=False)
-        self._write_axis(vjoy, dev, "brake", self.brake_out, centered=False)
+        self._write_axis(vjoy, dev, "brake", self.brake_out,
+                         centered=False)
+        aux = self.aux_out
+        for i, axis in enumerate(AUX_CANDIDATES):
+            self._write_aux_axis(vjoy, dev, axis, aux[i])
+
+    def _write_aux_axis(self, vjoy, dev, axis, out):
+        """Custom axis (phone fader): 0..1 across the usage's own range."""
+        usage = self.aux_usages.get(axis)
+        rng = self.aux_ranges.get(axis)
+        if usage is None or rng is None:
+            return
+        lo, hi = rng
+        v = round(lo + (hi - lo) * max(0.0, min(1.0, out)))
+        vjoy.set_axis(v, dev, usage)
 
     def _write_axis(self, vjoy, dev, axis, out, centered):
         usage = self.usages.get(axis)
