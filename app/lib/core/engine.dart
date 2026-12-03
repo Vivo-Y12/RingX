@@ -24,6 +24,17 @@ const Map<AxisId, List<int>> _axisCandidates = {
   AxisId.brake: [hidUsageZ, hidUsageRz, hidUsageSl1],
 };
 
+/// Custom-axis (fader) vJoy usage candidates by index (ax1..ax4 = 0..3).
+/// Resolved after the three main axes and skipping any usage already
+/// claimed, so custom axes never collide with steer/throttle/brake (or each
+/// other) on odd devices. ax1/ax2 also drive the X360 right thumbstick.
+const Map<int, List<int>> _auxCandidates = {
+  0: [hidUsageRx, hidUsageRy],
+  1: [hidUsageRy, hidUsageRz],
+  2: [hidUsageRz, hidUsageSl0],
+  3: [hidUsageSl0, hidUsageSl1],
+};
+
 class MapperEngine extends ChangeNotifier {
   MapperEngine({required this.store, Future<List<int>?> Function()? phonePageLoader})
       : profile = Profile.defaults(),
@@ -69,6 +80,14 @@ class MapperEngine extends ChangeNotifier {
   /// Resolved vJoy usage per axis (null when the device lacks it).
   final Map<AxisId, int> _usage = {};
   final Map<AxisId, (int, int)> _range = {};
+
+  /// Custom-axis (fader) usages by index 0..3 (ax1..ax4), resolved after the
+  /// main axes so they never collide with them.
+  final Map<int, int> _auxUsage = {};
+  final Map<int, (int, int)> _auxRange = {};
+
+  /// Latest custom-axis values from the phone (ax1..ax4, each 0..1).
+  final List<double> _phoneAux = [0, 0, 0, 0];
 
   final Set<int> _held = {};
   final Set<int> _pressedButtons = {};
@@ -161,6 +180,13 @@ class MapperEngine extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Live custom-axis outputs (ax1..ax4, each 0..1). Zero when mapping is
+  /// off or the phone went stale — the same rule as the phone pedals.
+  List<double> get auxOut => [
+        for (var i = 0; i < 4; i++)
+          _enabled && _phoneFresh() ? _phoneAux[i].clamp(0.0, 1.0) : 0,
+      ];
+
   @override
   void dispose() {
     _timer?.cancel();
@@ -198,6 +224,8 @@ class MapperEngine extends ChangeNotifier {
     final vjoy = _vjoy;
     _usage.clear();
     _range.clear();
+    _auxUsage.clear();
+    _auxRange.clear();
     if (vjoy == null) {
       _vjoyNote = 'vJoy driver not found (install vJoy 2.1.9+).';
       return;
@@ -222,6 +250,20 @@ class MapperEngine extends ChangeNotifier {
             if (vjoy.axisExists(id, usage)) {
               _usage[e.key] = usage;
               _range[e.key] = vjoy.axisRange(id, usage);
+              break;
+            }
+          }
+        }
+        // Custom axes claim whatever the main axes left free.
+        for (final e in _auxCandidates.entries) {
+          for (final usage in e.value) {
+            if (_usage.containsValue(usage) ||
+                _auxUsage.containsValue(usage)) {
+              continue;
+            }
+            if (vjoy.axisExists(id, usage)) {
+              _auxUsage[e.key] = usage;
+              _auxRange[e.key] = vjoy.axisRange(id, usage);
               break;
             }
           }
@@ -361,10 +403,17 @@ class MapperEngine extends ChangeNotifier {
   void _onPhoneMsg(PhoneMsg msg) {
     switch (msg) {
       case PhoneStateMsg(
-          :final steer, :final throttle, :final brake, :final buttons):
+          :final steer,
+          :final throttle,
+          :final brake,
+          :final buttons,
+          :final aux):
         _phoneSteer = steer;
         _phoneTh = throttle;
         _phoneBr = brake;
+        for (var i = 0; i < 4; i++) {
+          _phoneAux[i] = i < aux.length ? aux[i] : 0;
+        }
         _phoneButtons
           ..clear()
           ..addAll(buttons);
@@ -490,6 +539,20 @@ class MapperEngine extends ChangeNotifier {
     _writeAxis(vjoy, id, AxisId.steer, steerOut, centered: true);
     _writeAxis(vjoy, id, AxisId.throttle, throttleOut, centered: false);
     _writeAxis(vjoy, id, AxisId.brake, brakeOut, centered: false);
+    final aux = auxOut;
+    for (var i = 0; i < aux.length; i++) {
+      _writeAuxAxis(vjoy, id, i, aux[i]);
+    }
+  }
+
+  /// Custom axis (phone fader): 0..1 across the usage's own range.
+  void _writeAuxAxis(Vjoy vjoy, int id, int index, double out) {
+    final usage = _auxUsage[index];
+    final range = _auxRange[index];
+    if (usage == null || range == null) return;
+    final (min, max) = range;
+    final span = (max - min).toDouble();
+    vjoy.setAxis((min + span * out.clamp(0.0, 1.0)).round(), id, usage);
   }
 
   // ---- Xbox 360 emulation ------------------------------------------------
@@ -534,11 +597,14 @@ class MapperEngine extends ChangeNotifier {
   void _updateX360() {
     final target = _x360;
     if (target == null) return;
+    final aux = auxOut;
     final fields = X360Report.fromState(
       steer: steerOut,
       throttle: throttleOut,
       brake: brakeOut,
       buttons: _pressedButtons,
+      aux1: aux[0],
+      aux2: aux[1],
     );
     target.update(X360Update(
       buttons: fields.buttons,
