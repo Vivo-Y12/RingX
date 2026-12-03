@@ -72,6 +72,11 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
     _save();
   }
 
+  void _updateTiltPedal(TiltPedalConfig cfg) {
+    _cal = _cal.copyWith(tiltPedal: cfg);
+    _save();
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = _cal.steer;
@@ -160,8 +165,8 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
                 label: 'Max rotation',
                 value: s.maxAngleDeg,
                 min: 90,
-                max: 450,
-                divisions: 24,
+                max: 900,
+                divisions: 27,
                 display: '${s.maxAngleDeg.round()}°',
                 onChanged: (v) => _updateSteer(
                     s.copyWith(maxAngleDeg: v)),
@@ -366,6 +371,54 @@ class _CalibrationScreenState extends State<CalibrationScreen> {
                 value: _cal.tilt.invert,
                 onChanged: (v) =>
                     _updateTilt(_cal.tilt.copyWith(invert: v)),
+              ),
+            ]),
+          ),
+          _Section(
+            icon: Icons.upgrade,
+            title: 'Gyro pedals',
+            child: Column(children: [
+              const Text(
+                  'Enable from the drive menu (⋮ → Gyro pedals). Tilt the '
+                  'phone\'s top edge up for gas, down for brake.',
+                  style: TextStyle(fontSize: 11, color: kMuted)),
+              _Slider(
+                label: 'Tilt for full',
+                value: _cal.tiltPedal.rangeDeg,
+                min: 15,
+                max: 60,
+                divisions: 9,
+                display: '${_cal.tiltPedal.rangeDeg.round()}°',
+                onChanged: (v) => _updateTiltPedal(
+                    _cal.tiltPedal.copyWith(rangeDeg: v)),
+              ),
+              _Slider(
+                label: 'Sensitivity',
+                value: _cal.tiltPedal.sensitivity,
+                min: 0.5,
+                max: 2.5,
+                divisions: 20,
+                display: 'x${_cal.tiltPedal.sensitivity.toStringAsFixed(1)}',
+                onChanged: (v) => _updateTiltPedal(
+                    _cal.tiltPedal.copyWith(sensitivity: v)),
+              ),
+              _Slider(
+                label: 'Smoothing',
+                value: _cal.tiltPedal.smoothingMs.toDouble(),
+                min: 0,
+                max: 200,
+                divisions: 20,
+                display: _cal.tiltPedal.smoothingMs == 0
+                    ? 'off'
+                    : '${_cal.tiltPedal.smoothingMs} ms',
+                onChanged: (v) => _updateTiltPedal(
+                    _cal.tiltPedal.copyWith(smoothingMs: v.round())),
+              ),
+              _SwitchRow(
+                label: 'Swap gas and brake',
+                value: _cal.tiltPedal.invert,
+                onChanged: (v) => _updateTiltPedal(
+                    _cal.tiltPedal.copyWith(invert: v)),
               ),
             ]),
           ),
