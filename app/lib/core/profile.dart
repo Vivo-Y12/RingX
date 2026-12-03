@@ -28,8 +28,6 @@ class Binding {
 
   /// Windows virtual-key code.
   final int vk;
-
-  /// What the key does.
   final Act act;
 
   /// vJoy button number 1..128 when [act] is [Act.button].
