@@ -67,6 +67,17 @@ double defaultSizeFor(ElKind kind) => switch (kind) {
       ElKind.stick => 0.30,
     };
 
+/// Valid [TplElement.axis] values for a fader: the two pedal axes plus the
+/// four custom axes ('ax1'..'ax4') the receiver maps onto free vJoy axes.
+const List<String> faderAxes = [
+  'throttle',
+  'brake',
+  'ax1',
+  'ax2',
+  'ax3',
+  'ax4',
+];
+
 /// One control on a page. `x`/`y` are fractions of the play area (center of
 /// the element); `w`/`h` are fractions of the play area's short edge so the
 /// same template works on any phone size.
@@ -122,7 +133,8 @@ class TplElement {
   final String stickMap;
 
   /// Which analog axis a fader drives when [kind] is [ElKind.slider]:
-  /// 'throttle' or 'brake'.
+  /// 'throttle', 'brake' or a custom axis 'ax1'..'ax4' (the receiver maps
+  /// custom axes onto free vJoy axes and the Xbox 360 right thumbstick).
   final String axis;
 
   TplElement copyWith({
@@ -184,7 +196,8 @@ class TplElement {
     var label = (json['label'] ?? '') as String;
     if (label.length > 12) label = label.substring(0, 12);
     final stick = json['stick'] == 'right' ? 'right' : 'left';
-    final axis = json['axis'] == 'brake' ? 'brake' : 'throttle';
+    final ax = json['axis'];
+    final axis = ax is String && faderAxes.contains(ax) ? ax : 'throttle';
     final button = _clampInt(json['button'], 1, 125, 1);
     final (aw, ah) = ElKind.v1Aspect[kind] ?? (1.0, 1.0);
     // v2 geometry when present; otherwise migrate from v1 `size`.

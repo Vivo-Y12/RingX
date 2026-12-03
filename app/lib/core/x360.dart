@@ -66,12 +66,16 @@ class X360Report {
 
   /// Maps RingX state to one report: steering -> left stick X, throttle ->
   /// right trigger + forward stick Y, brake -> left trigger, held button
-  /// numbers -> XUSB bits (unmapped numbers are ignored).
+  /// numbers -> XUSB bits (unmapped numbers are ignored). The custom fader
+  /// axes [aux1]/[aux2] (0..1, default 0.5 = centered) drive the right
+  /// thumbstick: 0 = up/left, 1 = down/right.
   static X360Report fromState({
     required double steer,
     required double throttle,
     required double brake,
     required Set<int> buttons,
+    double aux1 = 0.5,
+    double aux2 = 0.5,
   }) {
     var bits = 0;
     for (final b in buttons) {
@@ -84,6 +88,8 @@ class X360Report {
       rightTrigger: trigger(thr),
       thumbLX: axis(steer),
       thumbLY: axis(-thr),
+      thumbRX: axis(aux1.clamp(0.0, 1.0) * 2 - 1),
+      thumbRY: axis(aux2.clamp(0.0, 1.0) * 2 - 1),
     );
   }
 

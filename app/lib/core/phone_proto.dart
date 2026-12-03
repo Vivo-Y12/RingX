@@ -57,6 +57,7 @@ final class PhoneStateMsg extends PhoneMsg {
     required this.brake,
     required this.buttons,
     this.token = '',
+    this.aux = const [],
   });
 
   /// Steering: -1 full left .. +1 full right.
@@ -76,6 +77,12 @@ final class PhoneStateMsg extends PhoneMsg {
   /// credential).
   final String token;
 
+  /// Custom-axis fader values (ax1..ax4), each 0..1. At most four entries;
+  /// shorter lists read as "the rest are zero". Only put on the wire when
+  /// at least one value is live, so receivers without custom-axis support
+  /// keep seeing the exact frames they always did.
+  final List<double> aux;
+
   @override
   PhoneMsgKind get kind => PhoneMsgKind.state;
 
@@ -87,6 +94,7 @@ final class PhoneStateMsg extends PhoneMsg {
         'br': brake,
         'bt': buttons.toList()..sort(),
         if (token.isNotEmpty) 'tk': token,
+        if (aux.isNotEmpty) 'ax': aux,
       };
 
   static PhoneStateMsg fromJson(Map<String, dynamic> json) {
@@ -97,12 +105,19 @@ final class PhoneStateMsg extends PhoneMsg {
           if (b is num && b.toInt() >= 1 && b.toInt() <= 128) b.toInt(),
     };
     final tk = json['tk'];
+    final rawAx = json['ax'];
+    final aux = <double>[
+      if (rawAx is List)
+        for (var i = 0; i < rawAx.length && i < 4; i++)
+          if (rawAx[i] is num) _clamp(rawAx[i], 0.0, 1.0),
+    ];
     return PhoneStateMsg(
       steer: _clamp(json['s'], -1.0, 1.0),
       throttle: _clamp(json['th'], 0.0, 1.0),
       brake: _clamp(json['br'], 0.0, 1.0),
       buttons: buttons,
       token: tk is String ? tk : '',
+      aux: aux,
     );
   }
 }

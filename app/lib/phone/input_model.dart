@@ -27,6 +27,13 @@ class ControllerInputs {
   final ValueNotifier<double> tiltGas = ValueNotifier(0);
   final ValueNotifier<double> tiltBrake = ValueNotifier(0);
 
+  /// Custom-axis faders (ax1..ax4), each 0..1 — ride the state frame's
+  /// 'ax' array to the receiver, which maps them onto free vJoy axes.
+  final ValueNotifier<double> aux1 = ValueNotifier(0);
+  final ValueNotifier<double> aux2 = ValueNotifier(0);
+  final ValueNotifier<double> aux3 = ValueNotifier(0);
+  final ValueNotifier<double> aux4 = ValueNotifier(0);
+
   final ValueNotifier<Offset> stickL = ValueNotifier(Offset.zero);
   final ValueNotifier<Offset> stickR = ValueNotifier(Offset.zero);
 
@@ -56,6 +63,10 @@ class ControllerInputs {
     sliderBrake.dispose();
     tiltGas.dispose();
     tiltBrake.dispose();
+    aux1.dispose();
+    aux2.dispose();
+    aux3.dispose();
+    aux4.dispose();
     stickL.dispose();
     stickR.dispose();
     buttonsVersion.dispose();
