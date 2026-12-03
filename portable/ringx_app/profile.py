@@ -39,7 +39,7 @@ class Binding:
     def __init__(self, vk, act, button=1):
         self.vk = _clamp_int(vk, 0x01, 0xFE, 0)
         self.act = act if act in ACTS else "button"
-        self.button = _clamp_int(button, 1, 32, 1)
+        self.button = _clamp_int(button, 1, 128, 1)
 
     def __eq__(self, other):
         return (isinstance(other, Binding)

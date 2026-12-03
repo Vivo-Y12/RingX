@@ -186,9 +186,14 @@ class Engine:
         if isinstance(msg.get("bt"), list):
             for b in msg["bt"]:
                 try:
-                    buttons.add(max(1, min(32, int(b))))
+                    n = int(b)
                 except (TypeError, ValueError):
                     continue
+                # vJoy's full button space; same 1..128 rule as the receiver
+                # app, so the Truck layout's HORN (33) / LIGHT (34) and every
+                # other button land on their own vJoy button.
+                if 1 <= n <= 128:
+                    buttons.add(n)
         if self.enabled and self.acquired:
             for btn in buttons - self._phone_buttons:
                 self._set_button(btn, True)
@@ -256,7 +261,7 @@ class Engine:
             self._shapers["throttle"].step(dt_ms, self._act_target("throttle"),
                                            self.profile.axes["throttle"])
             self._shapers["brake"].step(dt_ms, self._act_target("brake"),
-                                        self.profile.axes["brake"])
+                                           self.profile.axes["brake"])
         else:
             for axis in AXES:
                 self._shapers[axis].step(dt_ms, 0, self.profile.axes[axis])
@@ -290,12 +295,12 @@ class Engine:
     @property
     def throttle_out(self):
         return AxisShaper.shape(self._shapers["throttle"].value,
-                                self.profile.axes["throttle"])
+                                 self.profile.axes["throttle"])
 
     @property
     def brake_out(self):
         return AxisShaper.shape(self._shapers["brake"].value,
-                                self.profile.axes["brake"])
+                                 self.profile.axes["brake"])
 
     def _write_axes(self):
         vjoy, dev = self.vjoy, self.profile.device_id
