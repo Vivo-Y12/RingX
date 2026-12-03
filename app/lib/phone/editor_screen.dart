@@ -143,6 +143,7 @@ class _EditorScreenState extends State<EditorScreen> {
       label: switch (kind) {
         ElKind.button => 'BTN',
         ElKind.toggle => 'SWITCH',
+        ElKind.rocker => 'RANGE',
         ElKind.slider => 'THR',
         _ => '',
       },
@@ -158,14 +159,16 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   int _nextFreeButton() {
+    // Reserves exactly what each widget really emits: PRND and d-pad four
+    // buttons each, paddles and rockers two, buttons/toggles one.
     final used = <int>{
       for (final p in _tpl.pages)
         for (final e in p.elements)
-          if (e.kind == ElKind.prnd)
+          if (e.kind == ElKind.prnd || e.kind == ElKind.dpad)
             ...List.generate(4, (i) => e.button + i)
-          else if (e.kind == ElKind.shift || e.kind == ElKind.dpad)
-            ...List.generate(4, (i) => e.button + i)
-          else
+          else if (e.kind == ElKind.shift || e.kind == ElKind.rocker)
+            ...List.generate(2, (i) => e.button + i)
+          else if (e.kind == ElKind.button || e.kind == ElKind.toggle)
             e.button,
     };
     for (var b = 1; b <= 128; b++) {
@@ -735,6 +738,7 @@ class _EditorScreenState extends State<EditorScreen> {
                           ElKind.shift => Icons.unfold_more,
                           ElKind.dpad => Icons.gamepad,
                           ElKind.toggle => Icons.toggle_on_outlined,
+                          ElKind.rocker => Icons.swap_vert,
                           ElKind.slider => Icons.linear_scale,
                         },
                         size: 15,
@@ -745,6 +749,7 @@ class _EditorScreenState extends State<EditorScreen> {
                           ElKind.pedalGas => 'Gas',
                           ElKind.pedalBrake => 'Brake',
                           ElKind.shift => 'Paddles',
+                          ElKind.rocker => 'Rocker',
                           ElKind.slider => 'Fader',
                           _ => k.label.split(' ').first,
                         },
