@@ -103,6 +103,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     _apply();
                   }),
                 ),
+                const SizedBox(height: 12),
+                SwitchListTile(
+                  value: _draft.x360Enabled,
+                  onChanged: (v) => setState(() {
+                    _draft = _draft.copyWith(x360Enabled: v);
+                    _apply();
+                  }),
+                  title: const Text('Xbox 360 controller emulation'),
+                  subtitle: const Text(
+                      'Also emulate an Xbox 360 pad through ViGEm (bundled '
+                      'driver in the installer) — for games that only see '
+                      'XInput pads. Feeds vJoy at the same time.'),
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                ),
+                if (widget.engine.x360Note.isNotEmpty)
+                  Text(
+                    'ViGEm: ${widget.engine.x360Note}',
+                    style: const TextStyle(
+                        fontSize: 11, color: Color(0xFF7A8089)),
+                  ),
               ],
             ),
           ),
@@ -154,7 +175,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Text('About', style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 8),
         const Text(
-          'RingX 0.3.0 — free, offline, no account. Turns your keyboard and '
+          'RingX 0.4.0 — free, offline, no account. Turns your keyboard and '
           'phone into a smooth virtual racing controller through vJoy. '
           'Original clean-room implementation; not affiliated with any other '
           'product.',
