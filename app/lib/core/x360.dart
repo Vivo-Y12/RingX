@@ -2,30 +2,21 @@
 /// engine and the tests. No FFI here: everything is plain, clamped and
 /// unit-testable.
 ///
-/// RingX button numbers map onto XUSB gamepad buttons in the order the
-/// factory Gamepad layout uses (d-pad, start/back, stick clicks, shoulders,
-/// guide, A/B/X/Y). Numbers 16..128 have no XUSB equivalent and are ignored
-/// (the vJoy output still carries them).
+/// RingX button numbers map onto XUSB gamepad buttons through the shared
+/// face set in button_ids.dart (d-pad clockwise, start/back, stick clicks,
+/// shoulders, guide, A/B/X/Y). Numbers 16..128 have no XUSB equivalent and
+/// are ignored (the vJoy output still carries them).
 library;
 
-/// XUSB button bitmask per RingX button number (1..15), from
-/// XUSB_GAMEPAD_* in xinput.h / ViGEm Common.h.
+import 'button_ids.dart';
+
+/// XUSB button bitmask per RingX button number (1..15), derived from the
+/// single face-set table in [Btn] (bits from XUSB_GAMEPAD_* in xinput.h /
+/// ViGEm Common.h). Numbers above 15 never appear here: X360 carries the
+/// 15 face buttons only, everything else is vJoy-only by design.
 const Map<int, int> x360ButtonBits = <int, int>{
-  1: 0x0001, // D-pad up
-  2: 0x0002, // D-pad down
-  3: 0x0004, // D-pad left
-  4: 0x0008, // D-pad right
-  5: 0x0010, // START
-  6: 0x0020, // BACK / VIEW
-  7: 0x0040, // L3 (left stick click)
-  8: 0x0080, // R3 (right stick click)
-  9: 0x0100, // LB / L1
-  10: 0x0200, // RB / R1
-  11: 0x0400, // GUIDE
-  12: 0x1000, // A / cross
-  13: 0x2000, // B / circle
-  14: 0x4000, // X / square
-  15: 0x8000, // Y / triangle
+  for (final b in Btn.values)
+    if (b.xusbBit != null) b.id: b.xusbBit!,
 };
 
 /// One XUSB report: everything an Xbox 360 pad can report. Field order and
