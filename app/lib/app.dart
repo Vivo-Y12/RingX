@@ -61,7 +61,7 @@ class _RingxShellState extends State<RingxShell> {
     final cs = Theme.of(context).colorScheme;
     final screens = [
       HomeScreen(engine: widget.engine),
-      const TemplatesScreen(),
+      TemplatesScreen(engine: widget.engine),
       MappingScreen(engine: widget.engine),
       SettingsScreen(engine: widget.engine),
     ];

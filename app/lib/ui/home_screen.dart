@@ -21,6 +21,10 @@ class HomeScreen extends StatelessWidget {
       listenable: engine,
       builder: (context, _) {
         final axes = engine.axisUsages;
+        final x360 = engine.profile.x360Enabled;
+        final aux = engine.auxOut;
+        final auxLive =
+            aux.any((v) => v > 0.002) || engine.auxActive(0);
         return ListView(
           padding: const EdgeInsets.all(24),
           children: [
@@ -38,6 +42,20 @@ class HomeScreen extends StatelessWidget {
                     ' · Throttle ${axes.containsKey(AxisId.throttle) ? _axisName(axes[AxisId.throttle]!) : '—'}'
                     ' · Brake ${axes.containsKey(AxisId.brake) ? _axisName(axes[AxisId.brake]!) : '—'}',
                     ok: axes.length == 3),
+                if (x360) ...[
+                  const SizedBox(width: 10),
+                  StatusChip(
+                      engine.x360Note.isEmpty
+                          ? 'Xbox 360 pad active'
+                          : engine.x360Note,
+                      ok: engine.x360Note.contains('active')),
+                ],
+                const SizedBox(width: 10),
+                StatusChip(
+                    auxLive
+                        ? 'Custom axes ${_auxBars(aux)}'
+                        : 'Custom axes —',
+                    ok: auxLive),
               ],
             ),
             const SizedBox(height: 24),
@@ -97,6 +115,12 @@ class HomeScreen extends StatelessWidget {
         0x37 => 'SL1',
         _ => '0x${usage.toRadixString(16)}',
       };
+
+  /// Compact live readout for the custom-axis chip, e.g. '68 12 – –'.
+  static String _auxBars(List<double> aux) => [
+        for (final v in aux)
+          v > 0.005 ? '${(v * 100).round()}' : '–',
+      ].join(' ');
 }
 
 class _Controls extends StatelessWidget {
