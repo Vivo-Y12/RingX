@@ -80,7 +80,7 @@ python tool\make_icon.py    # generates windows\runner\resources\app_icon.ico
 flutter pub get
 flutter run -d windows          # dev
 flutter build windows --release # ringx.exe under build\windows\x64\runner\Release
-iscc ..\installer\RingX.iss     # optional: RingX-Setup-0.4.0.exe in ..\dist
+iscc ..\installer\RingX.iss     # optional: RingX-Setup-0.4.1.exe in ..\dist
 ```
 
 Android APK: `python tool\make_icon.py --android` then

@@ -21,7 +21,7 @@ env:
 
 jobs:
   tests:
-    name: Portable test suite (100 checks)
+    name: Portable test suite (109 checks)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -93,7 +93,7 @@ jobs:
           Get-Item "app\build\windows\x64\runner\Release\ViGEmClient.dll" | `
             Select-Object Name, Length
 
-      - name: Build RingX-Setup-0.4.0.exe (Inno Setup 6, preinstalled on the runner)
+      - name: Build RingX-Setup-0.4.1.exe (Inno Setup 6, preinstalled on the runner)
         working-directory: .
         run: iscc installer\RingX.iss
 
@@ -101,7 +101,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: RingX-setup-windows
-          path: dist\RingX-Setup-0.4.0.exe
+          path: dist\RingX-Setup-0.4.1.exe
           if-no-files-found: error
 
   android-apk:

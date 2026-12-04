@@ -175,7 +175,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Text('About', style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 8),
         const Text(
-          'RingX 0.4.0 — free, offline, no account. Turns your keyboard and '
+          'RingX 0.4.1 — free, offline, no account. Turns your keyboard and '
           'phone into a smooth virtual racing controller through vJoy. '
           'Original clean-room implementation; not affiliated with any other '
           'product.',
