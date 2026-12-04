@@ -39,6 +39,12 @@ class Vjoy {
   final DynamicLibrary _lib;
   Vjoy._(this._lib);
 
+  /// Logical axis ranges per (deviceId, usage), cached after the first query
+  /// — ranges cannot change while the device is acquired, and the engine's
+  /// tick used to make ~2 FFI calls plus a native malloc/free per axis
+  /// write (~1500 calls and 800 allocations/s at 100 Hz x 7 axes).
+  final Map<String, (int, int)> _rangeCache = {};
+
   /// Returns null when the DLL (or the driver) is not present.
   static Vjoy? tryOpen() {
     try {
@@ -65,8 +71,6 @@ class Vjoy {
       _lib.lookupFunction<_SetAxisC, int Function(int, int, int)>('SetAxis');
   late final int Function(int, int, int) _setBtn =
       _lib.lookupFunction<_SetBtnC, int Function(int, int, int)>('SetBtn');
-  late final int Function(int) _exists =
-      _lib.lookupFunction<_BoolFnU, int Function(int)>('isVJDExists');
   late final int Function(int, int) _axisExists =
       _lib.lookupFunction<_BoolFnB, int Function(int, int)>('GetVJDAxisExist');
   late final int Function(int, int, Pointer<Int32>) _axisMax =
@@ -75,8 +79,6 @@ class Vjoy {
   late final int Function(int, int, Pointer<Int32>) _axisMin =
       _lib.lookupFunction<_AxisLimC, int Function(int, int, Pointer<Int32>)>(
           'GetVJDAxisMin');
-  late final int Function(int) _buttonCount =
-      _lib.lookupFunction<_BoolFnU, int Function(int)>('GetVJDButtonNumber');
   late final int Function(Pointer<Uint16>, Pointer<Uint16>) _driverMatch =
       _lib.lookupFunction<_DriverMatchC,
           int Function(Pointer<Uint16>, Pointer<Uint16>)>('DriverMatch');
@@ -105,29 +107,31 @@ class Vjoy {
     return VjdStat.values[raw];
   }
 
-  bool deviceExists(int deviceId) => _exists(deviceId) != 0;
   bool acquire(int deviceId) => _acquire(deviceId) != 0;
   void relinquish(int deviceId) => _relinquish(deviceId);
   bool reset(int deviceId) => _reset(deviceId) != 0;
-  int buttonCount(int deviceId) => _buttonCount(deviceId);
 
   bool axisExists(int deviceId, int usage) =>
       _axisExists(deviceId, usage) != 0;
 
-  /// Logical axis range, `(0x1, 0x8000)` when the query fails.
+  /// Logical axis range, `(0x1, 0x8000)` when the query fails. Cached per
+  /// (deviceId, usage) after the first call.
   (int, int) axisRange(int deviceId, int usage) {
+    final key = '$deviceId:$usage';
+    final cached = _rangeCache[key];
+    if (cached != null) return cached;
     final out = calloc<Int32>();
     try {
       if (_axisMin(deviceId, usage, out) != 0 && out.value < 0x8000) {
         final min = out.value;
         if (_axisMax(deviceId, usage, out) != 0 && out.value > min) {
-          return (min, out.value);
+          return _rangeCache[key] = (min, out.value);
         }
       }
     } finally {
       calloc.free(out);
     }
-    return (0x1, 0x8000);
+    return _rangeCache[key] = (0x1, 0x8000);
   }
 
   /// Writes an axis value clamped to the driver's legal range.

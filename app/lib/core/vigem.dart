@@ -97,11 +97,16 @@ class Vigem {
 /// A connected virtual Xbox 360 controller: allocate -> connect -> add ->
 /// feed [update] at input rate -> remove on stop.
 class X360Target {
-  X360Target._(this._vigem, this._client, this._target);
+  X360Target._(this._vigem, this._client, this._target, this._report);
 
   final Vigem _vigem;
   final Pointer<Void> _client;
   final Pointer<Void> _target;
+
+  /// One reusable report buffer, allocated in [connect] and freed in
+  /// [dispose] — the tick used to calloc/free it on every update (hundreds
+  /// of native allocations per second).
+  final Pointer<XusbReport> _report;
 
   /// Connects to the bus driver and plugs in one X360 pad. Returns null
   /// (with a human-readable reason in [why]) when anything is unavailable.
@@ -125,25 +130,20 @@ class X360Target {
       vigem._free(client);
       return (null, 'Could not plug in the virtual Xbox 360 pad.');
     }
-    return (X360Target._(vigem, client, target), null);
+    return (X360Target._(vigem, client, target, calloc<XusbReport>()), null);
   }
 
   /// Writes one full report (buttons + axes + triggers).
   bool update(X360Update fields) {
-    final ptr = calloc<XusbReport>();
-    try {
-      final report = ptr.ref
-        ..buttons = fields.buttons & 0xFFFF
-        ..leftTrigger = fields.leftTrigger
-        ..rightTrigger = fields.rightTrigger
-        ..thumbLX = fields.thumbLX
-        ..thumbLY = fields.thumbLY
-        ..thumbRX = fields.thumbRX
-        ..thumbRY = fields.thumbRY;
-      return _vigem._x360Update(_client, _target, report) == vigemErrorNone;
-    } finally {
-      calloc.free(ptr);
-    }
+    final report = _report.ref
+      ..buttons = fields.buttons & 0xFFFF
+      ..leftTrigger = fields.leftTrigger
+      ..rightTrigger = fields.rightTrigger
+      ..thumbLX = fields.thumbLX
+      ..thumbLY = fields.thumbLY
+      ..thumbRX = fields.thumbRX
+      ..thumbRY = fields.thumbRY;
+    return _vigem._x360Update(_client, _target, report) == vigemErrorNone;
   }
 
   /// Neutralizes the pad, unplugs it and frees both handles.
@@ -153,6 +153,7 @@ class X360Target {
     _vigem._targetFree(_target);
     _vigem._disconnect(_client);
     _vigem._free(_client);
+    calloc.free(_report);
   }
 }
 
