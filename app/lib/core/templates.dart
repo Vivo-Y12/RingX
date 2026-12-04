@@ -16,6 +16,8 @@
 /// hand-edited or hostile payloads can only produce sane templates.
 library;
 
+import 'button_ids.dart';
+
 /// Control kinds the phone can render.
 enum ElKind {
   wheel('Steering Wheel'),
@@ -96,6 +98,7 @@ class TplElement {
     this.button = 1,
     this.stickMap = 'left',
     this.axis = 'throttle',
+    this.skin = '',
   });
 
   final ElKind kind;
@@ -137,6 +140,12 @@ class TplElement {
   /// custom axes onto free vJoy axes and the Xbox 360 right thumbstick).
   final String axis;
 
+  /// Manual photo-skin key for this element (see element_skins.dart).
+  /// Empty string means "pick automatically from label + button" — the
+  /// default every built-in layout uses. Whatever the user picks here
+  /// survives saves and template sync as-is.
+  final String skin;
+
   TplElement copyWith({
     double? x,
     double? y,
@@ -150,6 +159,7 @@ class TplElement {
     int? button,
     String? stickMap,
     String? axis,
+    String? skin,
   }) =>
       TplElement(
         kind: kind,
@@ -165,6 +175,7 @@ class TplElement {
         button: button ?? this.button,
         stickMap: stickMap ?? this.stickMap,
         axis: axis ?? this.axis,
+        skin: skin ?? this.skin,
       );
 
   Map<String, dynamic> toJson() {
@@ -187,6 +198,7 @@ class TplElement {
       'button': button,
       'stick': stickMap,
       'axis': axis,
+      if (skin.isNotEmpty) 'skin': skin,
     };
   }
 
@@ -198,7 +210,9 @@ class TplElement {
     final stick = json['stick'] == 'right' ? 'right' : 'left';
     final ax = json['axis'];
     final axis = ax is String && faderAxes.contains(ax) ? ax : 'throttle';
-    final button = _clampInt(json['button'], 1, 125, 1);
+    final button = _clampInt(json['button'], 1, 128, 1);
+    final rawSkin = json['skin'];
+    final skin = rawSkin is String && rawSkin.length <= 32 ? rawSkin : '';
     final (aw, ah) = ElKind.v1Aspect[kind] ?? (1.0, 1.0);
     // v2 geometry when present; otherwise migrate from v1 `size`.
     final legacy = _clampFrac(json['size'], 0.04, 1.4, defaultSizeFor(kind));
@@ -208,7 +222,8 @@ class TplElement {
     final h = json['h'] is num
         ? _clampFrac(json['h'], 0.04, 1.4, legacy * ah)
         : legacy * ah;
-    var rot = (json['rot'] as num?)?.toDouble() ?? 0;
+    final rotRaw = json['rot'];
+    var rot = rotRaw is num ? rotRaw.toDouble() : 0.0;
     if (rot.isNaN) rot = 0;
     if (rot > 180) rot = 180;
     if (rot < -180) rot = -180;
@@ -226,6 +241,7 @@ class TplElement {
       button: button,
       stickMap: kind == ElKind.stick ? stick : 'left',
       axis: kind == ElKind.slider ? axis : 'throttle',
+      skin: skin,
     );
   }
 }
@@ -238,7 +254,7 @@ class TplPage {
 
   /// Max elements per page — keeps junk payloads bounded while staying
   /// effectively unlimited for real layouts.
-  static const int maxElements = 64;
+  static const int maxElements = 96;
 
   TplPage copyWith({String? name, List<TplElement>? elements}) =>
       TplPage(name: name ?? this.name, elements: elements ?? this.elements);
@@ -269,7 +285,7 @@ class Template {
   final String name;
   final List<TplPage> pages;
 
-  static const int maxPages = 8;
+  static const int maxPages = 16;
 
   Map<String, dynamic> toJson() => {
         'name': name,
@@ -366,7 +382,11 @@ class Template {
         ],
       );
 
-  /// Dual-thumbstick layout for non-racing games.
+  /// Dual-thumbstick layout for non-racing games. Button numbers come from
+  /// the shared face set (button_ids.dart) so the Xbox 360 output lines up:
+  /// d-pad clockwise 1..4, START/VIEW 5/6, L3/R3 7/8, LB/RB 9/10, A/B/X/Y
+  /// 12..15. L2/R2 have no X360 button (the analog triggers already carry
+  /// them), so they ride free vJoy-only numbers 16/17.
   static Template gamepad() => const Template(
         name: 'Gamepad',
         pages: [
@@ -380,28 +400,29 @@ class Template {
                   kind: ElKind.stick, x: 0.80, y: 0.60, w: 0.32, h: 0.32,
                   stickMap: 'right'),
               TplElement(
-                  kind: ElKind.dpad, x: 0.20, y: 0.16, w: 0.20, h: 0.20, button: 20),
+                  kind: ElKind.dpad, x: 0.20, y: 0.16, w: 0.20, h: 0.20,
+                  button: Btn.dpadUp.id),
               TplElement(
                   kind: ElKind.button, x: 0.64, y: 0.22, w: 0.12, h: 0.12,
-                  label: 'Y', button: 1),
+                  label: 'Y', button: Btn.y.id),
               TplElement(
                   kind: ElKind.button, x: 0.55, y: 0.40, w: 0.12, h: 0.12,
-                  label: 'X', button: 2),
+                  label: 'X', button: Btn.x.id),
               TplElement(
                   kind: ElKind.button, x: 0.73, y: 0.40, w: 0.12, h: 0.12,
-                  label: 'B', button: 3),
+                  label: 'B', button: Btn.b.id),
               TplElement(
                   kind: ElKind.button, x: 0.64, y: 0.58, w: 0.12, h: 0.12,
-                  label: 'A', button: 4),
+                  label: 'A', button: Btn.a.id),
               TplElement(
                   kind: ElKind.button, x: 0.36, y: 0.30, w: 0.11, h: 0.11,
-                  label: 'LB', button: 5),
+                  label: 'LB', button: Btn.lb.id),
               TplElement(
                   kind: ElKind.button, x: 0.88, y: 0.30, w: 0.11, h: 0.11,
-                  label: 'RB', button: 6),
+                  label: 'RB', button: Btn.rb.id),
               TplElement(
                   kind: ElKind.button, x: 0.64, y: 0.84, w: 0.13, h: 0.13,
-                  label: 'MENU', button: 7),
+                  label: 'MENU', button: Btn.start.id),
             ],
           ),
           TplPage(
@@ -409,28 +430,28 @@ class Template {
             elements: [
               TplElement(
                   kind: ElKind.button, x: 0.18, y: 0.14, w: 0.13, h: 0.13,
-                  label: 'VIEW', button: 8),
+                  label: 'VIEW', button: Btn.back.id),
               TplElement(
                   kind: ElKind.button, x: 0.82, y: 0.14, w: 0.13, h: 0.13,
-                  label: 'START', button: 15),
+                  label: 'START', button: Btn.start.id),
               TplElement(
                   kind: ElKind.button, x: 0.22, y: 0.36, w: 0.13, h: 0.13,
-                  label: 'L1', button: 10),
+                  label: 'L1', button: Btn.lb.id),
               TplElement(
                   kind: ElKind.button, x: 0.78, y: 0.36, w: 0.13, h: 0.13,
-                  label: 'R1', button: 11),
+                  label: 'R1', button: Btn.rb.id),
               TplElement(
                   kind: ElKind.button, x: 0.22, y: 0.60, w: 0.13, h: 0.13,
-                  label: 'L2', button: 12),
+                  label: 'L2', button: 16),
               TplElement(
                   kind: ElKind.button, x: 0.78, y: 0.60, w: 0.13, h: 0.13,
-                  label: 'R2', button: 13),
+                  label: 'R2', button: 17),
               TplElement(
                   kind: ElKind.button, x: 0.22, y: 0.86, w: 0.13, h: 0.13,
-                  label: 'L3', button: 14),
+                  label: 'L3', button: Btn.l3.id),
               TplElement(
                   kind: ElKind.button, x: 0.78, y: 0.86, w: 0.13, h: 0.13,
-                  label: 'R3', button: 9),
+                  label: 'R3', button: Btn.r3.id),
             ],
           ),
         ],

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ringx/core/templates.dart';
+import 'package:ringx/core/x360.dart';
 
 void main() {
   group('Template JSON roundtrip', () {
@@ -63,9 +64,55 @@ void main() {
       expect(e.rot, 180);
       expect(e.opacity, 1.0);
       expect(e.label.length, 12);
-      expect(e.button, 125);
+      expect(e.button, 128); // clamped to the full vJoy range
       expect(e.stickMap, 'left');
       expect(e.axis, 'throttle');
+      expect(e.skin, ''); // junk skin -> auto
+    });
+
+    test('manual skin survives the roundtrip', () {
+      final t = Template.fromJson({
+        'name': 'S',
+        'pages': [
+          {
+            'name': 'p',
+            'elements': [
+              {
+                'kind': 'button',
+                'x': 0.5,
+                'y': 0.5,
+                'label': 'HORN',
+                'button': 16,
+                'skin': 'button-7',
+              },
+            ],
+          },
+        ],
+      });
+      final e = t.pages.first.elements.single;
+      expect(e.skin, 'button-7');
+      expect((t.toJson()['pages'] as List)
+          .first['elements'].first['skin'], 'button-7');
+      // Junk never passes: wrong type or oversized keys read as auto.
+      final bad = Template.fromJson({
+        'name': 'S',
+        'pages': [
+          {
+            'name': 'p',
+            'elements': [
+              {'kind': 'button', 'x': 0.5, 'y': 0.5, 'skin': 7},
+              {
+                'kind': 'button',
+                'x': 0.5,
+                'y': 0.5,
+                'skin': 'x' * 60,
+              },
+            ],
+          },
+        ],
+      });
+      expect(bad.pages.first.elements[0].skin, '');
+      expect(bad.pages.first.elements[1].skin, '');
     });
 
     test('fader axis accepts custom axes, rejects junk', () {
@@ -258,7 +305,7 @@ void main() {
         expect(labels.contains(l), isTrue, reason: 'missing $l');
       }
       // Everything on the panel is bound to a unique switch/button.
-      expect(panel.elements.every((e) => e.button >= 1 && e.button <= 125),
+      expect(panel.elements.every((e) => e.button >= 1 && e.button <= 128),
           isTrue);
     });
 
@@ -269,6 +316,43 @@ void main() {
       for (final l in ['L1', 'R1', 'L2', 'R2', 'L3', 'R3', 'VIEW', 'START']) {
         expect(labels.contains(l), isTrue, reason: 'missing $l');
       }
+    });
+
+    test('gamepad buttons land on their real X360 meanings', () {
+      // The whole reason the shared face set exists: the Gamepad preset's
+      // A/B/X/Y/LB/RB/START/VIEW/d-pad must hit the XUSB bits of the same
+      // physical buttons (issue #3 item 1).
+      final g = Template.gamepad().pages.first;
+      int byLabel(String label) => g.elements
+          .firstWhere((e) => e.label == label && e.kind == ElKind.button)
+          .button;
+      expect(x360ButtonBits[byLabel('A')], 0x1000); // XUSB_GAMEPAD_A
+      expect(x360ButtonBits[byLabel('B')], 0x2000); // XUSB_GAMEPAD_B
+      expect(x360ButtonBits[byLabel('X')], 0x4000); // XUSB_GAMEPAD_X
+      expect(x360ButtonBits[byLabel('Y')], 0x8000); // XUSB_GAMEPAD_Y
+      expect(x360ButtonBits[byLabel('LB')], 0x0100); // XUSB_GAMEPAD_LEFT_SHOULDER
+      expect(x360ButtonBits[byLabel('RB')], 0x0200); // XUSB_GAMEPAD_RIGHT_SHOULDER
+      expect(x360ButtonBits[byLabel('MENU')], 0x0010); // START
+      // The d-pad base is dpad-up, and the widget's clockwise order
+      // (up/right/down/left) matches the face set 1..4.
+      final dpad = g.elements.firstWhere((e) => e.kind == ElKind.dpad);
+      expect(dpad.button, 1);
+      expect(x360ButtonBits[dpad.button], 0x0001); // up
+      expect(x360ButtonBits[dpad.button + 1], 0x0008); // right
+      expect(x360ButtonBits[dpad.button + 2], 0x0002); // down
+      expect(x360ButtonBits[dpad.button + 3], 0x0004); // left
+      // L3/R3 on the shoulders page are the stick clicks.
+      final sh = Template.gamepad().pages[1];
+      expect(
+          x360ButtonBits[sh.elements
+              .firstWhere((e) => e.label == 'L3')
+              .button],
+          0x0040);
+      expect(
+          x360ButtonBits[sh.elements
+              .firstWhere((e) => e.label == 'R3')
+              .button],
+          0x0080);
     });
 
     test('all preset buttons are unique per multi-button element', () {
