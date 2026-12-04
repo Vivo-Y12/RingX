@@ -59,10 +59,11 @@
   #form h2 { margin:0; font-size:clamp(18px, 5vw, 24px); }
   #form p { margin:0; color:var(--muted); font-size:clamp(12px, 3vw, 14px);
       text-align:center; line-height:1.5; }
-  #ip { width:min(340px, 86vw); padding:12px 14px; border-radius:10px;
+  #ip, #code { width:min(340px, 86vw); padding:12px 14px; border-radius:10px;
       border:2px solid var(--edge); background:var(--card); color:var(--fg);
       font-size:18px; text-align:center; outline:none; }
-  #ip:focus { border-color:var(--amber); }
+  #code { padding:8px 14px; font-size:15px; letter-spacing:1px; }
+  #ip:focus, #code:focus { border-color:var(--amber); }
 
   /* ---- portrait hint ---- */
   #rotate { position:absolute; inset:0; background:rgba(14,17,22,.94);
@@ -110,6 +111,8 @@
   <p>Enter the address shown in Ringx on your PC.<br>Example: <b>192.168.1.5:9870</b></p>
   <input id="ip" inputmode="url" autocapitalize="off" autocorrect="off"
          placeholder="192.168.1.5:9870">
+  <input id="code" autocapitalize="off" autocorrect="off"
+         placeholder="pairing code (Ringx PC panel)">
   <button class="pill on" id="go">Connect</button>
 </div>
 
@@ -128,6 +131,10 @@
   var mapped = false, ws = null, wsUrl = null, retries = 0;
   var tiltOn = false, tiltZero = null, tiltOk = false;
   var spring = null;
+  // Pairing token. The PC swaps the placeholder for its live code when it
+  // serves this page; a saved file:// copy falls back to the code typed
+  // below (and remembers it). Sent in the hello frame right after open.
+  var TOKEN = "__RINGX_TOKEN__";
 
   // ---------- wheel canvas ----------
   var cv = document.getElementById("wheel"), cx = 0, cy = 0, R = 0;
@@ -301,6 +308,8 @@
     try { ws = new WebSocket(url); } catch (e) { formFail(); return; }
     ws.onopen = function () {
       retries = 0; dot(true);
+      // Pair first, exactly like the app: hello carries the token.
+      sendNow({ t: "hello", name: "Browser phone", tk: TOKEN });
       document.getElementById("form").classList.remove("show");
     };
     ws.onmessage = function (m) {
@@ -331,6 +340,11 @@
     var v = document.getElementById("ip").value.trim().replace(
         /^https?:\/\//, "").replace(/\/.*$/, "");
     if (!v) { flash("enter PC address"); return; }
+    var code = document.getElementById("code").value.trim();
+    if (code) {
+      TOKEN = code;
+      try { localStorage.setItem("ringxToken", TOKEN); } catch (e) {}
+    }
     try { localStorage.setItem("ringxHost", v); } catch (e) {}
     connect("ws://" + v + "/ws");
   });
@@ -382,13 +396,17 @@
     connect((location.protocol === "https:" ? "wss://" : "ws://")
             + location.host + "/ws");
   } else {
-    var saved = null;
-    try { saved = localStorage.getItem("ringxHost"); } catch (e) {}
+    var saved = null, savedT = null;
+    try {
+      saved = localStorage.getItem("ringxHost");
+      savedT = localStorage.getItem("ringxToken");
+    } catch (e) {}
+    if (savedT) TOKEN = savedT;   // remembered pairing code (file:// page)
     var f = document.getElementById("form");
     f.classList.add("show");
     if (saved) {
       document.getElementById("ip").value = saved;
-      connect("ws://" + saved + "/ws");   // try the last PC straight away
+      if (savedT) connect("ws://" + saved + "/ws");   // try the last PC straight away
     }
   }
   document.getElementById("rotate").classList.toggle(
