@@ -129,6 +129,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
         const SizedBox(height: 24),
+        Text('Driver diagnostics',
+            style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        Card(
+          color: const Color(0xFF16181D),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  () {
+                    final engine = widget.engine;
+                    if (engine.acquired) {
+                      final ver = engine.vjoyDriverVersion;
+                      final match = engine.vjoyDriverMatches;
+                      return 'vJoy device ${engine.profile.deviceId} acquired'
+                          '${ver > 0 ? ' · interface 0x${ver.toRadixString(16).toUpperCase().padLeft(4, '0')}' : ''}'
+                          '${match ? ' · DLL and driver match' : ''}';
+                    }
+                    return engine.vjoyNote;
+                  }(),
+                  style: const TextStyle(fontSize: 13),
+                ),
+                if (!widget.engine.acquired)
+                  const Text(
+                    'Driver installed while RingX was running? Press '
+                    'Re-scan — no app restart needed. Still nothing? Run the '
+                    'vJoy installer once (drivers\\vJoySetup.exe from the '
+                    'RingX setup), then enable the device in vJoyConf.',
+                    style: TextStyle(
+                        fontSize: 12, color: Color(0xFF7A8089), height: 1.5),
+                  ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () => setState(() {
+                    widget.engine.rescanDevices();
+                  }),
+                  icon: const Icon(Icons.refresh, size: 18),
+                  label: const Text('Re-scan drivers'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 24),
         Text('Steering Calibration',
             style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 8),

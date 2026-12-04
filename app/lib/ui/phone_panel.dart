@@ -41,7 +41,10 @@ class _PhonePanelState extends State<PhonePanel> {
       builder: (context, _) {
         final engine = widget.engine;
         final port = engine.phonePort;
-        final urls = [for (final ip in _ips) QrPayload.build(ip, port ?? 9870)];
+        final token = engine.phonePairingToken;
+        final urls = [
+          for (final ip in _ips) QrPayload.build(ip, port ?? 9870, token)
+        ];
 
         return Card(
           color: const Color(0xFF12151B),
@@ -157,6 +160,34 @@ class _PhonePanelState extends State<PhonePanel> {
                                   ),
                                 ),
                             const SizedBox(height: 6),
+                            if (token.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 6),
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.key, size: 14,
+                                        color: Color(0xFF7A8089)),
+                                    const SizedBox(width: 6),
+                                    const Text('Pairing code: ',
+                                        style: TextStyle(
+                                            fontSize: 12,
+                                            color: Color(0xFF7A8089))),
+                                    Expanded(
+                                      child: Text(token,
+                                          style: const TextStyle(
+                                              fontSize: 13,
+                                              fontFamily: 'Consolas',
+                                              fontWeight: FontWeight.w700)),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(Icons.copy, size: 14),
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: () => Clipboard.setData(
+                                          ClipboardData(text: token)),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             _PhoneStatus(engine: engine),
                           ],
                         ),
