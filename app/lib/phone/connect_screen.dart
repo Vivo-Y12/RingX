@@ -26,6 +26,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
   String? _lastUrl;
   final _hostCtl = TextEditingController();
   final _portCtl = TextEditingController(text: '9870');
+  final _codeCtl = TextEditingController();
   final _nameCtl = TextEditingController(text: 'Android phone');
 
   @override
@@ -43,13 +44,17 @@ class _ConnectScreenState extends State<ConnectScreen> {
     phoneSession.removeListener(_onSession);
     _hostCtl.dispose();
     _portCtl.dispose();
+    _codeCtl.dispose();
     _nameCtl.dispose();
     super.dispose();
   }
 
   void _onSession() {
     if (phoneSession.connected && mounted) {
-      Navigator.of(context).pushReplacement(MaterialPageRoute(
+      // Plain push (not pushReplacement): when the controller pops on
+      // disconnect there is still a route underneath, so the pairing screen
+      // comes back instead of a black screen.
+      Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => const ControllerScreen(),
       ));
     }
@@ -213,13 +218,26 @@ class _ConnectScreenState extends State<ConnectScreen> {
                   ],
                 ),
                 const SizedBox(height: 10),
+                TextField(
+                  controller: _codeCtl,
+                  decoration: const InputDecoration(
+                      labelText: 'Pairing code (on the PC panel, optional)',
+                      hintText: 'From the PC dashboard'),
+                  keyboardType: TextInputType.visiblePassword,
+                  style: const TextStyle(fontSize: 13),
+                ),
+                const SizedBox(height: 10),
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton(
                     onPressed: _connecting
                         ? null
-                        : () => _connect(
-                            'ws://${_hostCtl.text.trim()}:${_portCtl.text.trim()}'),
+                        : () {
+                            final code = _codeCtl.text.trim();
+                            final base =
+                                'ws://${_hostCtl.text.trim()}:${_portCtl.text.trim()}';
+                            _connect(code.isEmpty ? base : '$base/?tk=$code');
+                          },
                     child: _connecting
                         ? const SizedBox(
                             width: 18,

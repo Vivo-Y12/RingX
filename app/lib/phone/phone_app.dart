@@ -85,13 +85,15 @@ class PhoneSession extends ChangeNotifier {
   bool get udpActive => _udp != null && _udpAddr != null && _ws != null;
 
   /// Connects to a `ws://host:port` URL (validated first; the controller
-  /// endpoint path is appended). Returns (ok, error).
+  /// endpoint path is appended). The pairing token rides the QR/discovery
+  /// URL as ?tk=… and is presented in the hello frame. Returns (ok, error).
   Future<(bool, String?)> connect(String rawUrl) async {
     final parsed = QrPayload.tryParse(rawUrl);
     if (parsed == null) {
       return (false, 'That code is not a RingX receiver URL.');
     }
     final hp = QrPayload.hostPort(parsed);
+    final token = QrPayload.tokenOf(rawUrl);
     final url = 'ws://${hp!.$1}:${hp.$2}/ws';
     if (connected && url == pcUrl) return (true, null);
     if (connected) disconnect();
@@ -130,7 +132,10 @@ class PhoneSession extends ChangeNotifier {
         onError: (Object e) => _closed(),
         cancelOnError: true,
       );
-      send(HelloMsg(name: phoneName));
+      // Pair like the receiver demands: hello carries the QR's pairing
+      // token (empty on manual host:port entry — legacy receivers accept
+      // it, token-enforcing ones close with a clear reason).
+      send(HelloMsg(name: phoneName, token: token));
       await _remember(url);
       notifyListeners();
       return (true, null);
@@ -268,6 +273,7 @@ class PhoneSession extends ChangeNotifier {
 class TemplatePrefs extends ChangeNotifier {
   List<Template> _templates = [];
   String _activeName = '';
+  bool _editTipShown = false;
 
   List<Template> get templates => List.unmodifiable(_templates);
 
@@ -278,9 +284,20 @@ class TemplatePrefs extends ChangeNotifier {
     return _templates.isEmpty ? null : _templates.first;
   }
 
+  /// True once the controller screen has shown its one-time "you can edit
+  /// the layout" nudge.
+  bool get editTipShown => _editTipShown;
+
+  Future<void> markEditTipShown() async {
+    _editTipShown = true;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('ringx.editTipShown', true);
+  }
+
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString('ringx.templates');
+    _editTipShown = prefs.getBool('ringx.editTipShown') ?? false;
     if (raw == null) {
       _templates = Template.presets();
       _activeName = _templates.first.name;
@@ -290,6 +307,12 @@ class TemplatePrefs extends ChangeNotifier {
     try {
       _templates = [for (final m in _decodeList(raw)) Template.fromJson(m)];
     } on FormatException {
+      _templates = Template.presets();
+    } on TypeError {
+      // A field with an unexpected type (hand-edited JSON, hostile sync)
+      // falls back to the presets instead of crashing the app.
+      _templates = Template.presets();
+    } catch (_) {
       _templates = Template.presets();
     }
     if (_templates.isEmpty) _templates = Template.presets();
