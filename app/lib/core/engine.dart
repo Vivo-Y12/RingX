@@ -89,7 +89,19 @@ class MapperEngine extends ChangeNotifier {
   /// Latest custom-axis values from the phone (ax1..ax4, each 0..1).
   final List<double> _phoneAux = [0, 0, 0, 0];
 
+  /// Which custom axes the phone is actively driving: true for every
+  /// fader that exists on its active page. An axis with no fader centers
+  /// the X360 right thumbstick instead of jamming it hard left.
+  final List<bool> _phoneAuxActive = [false, false, false, false];
+
+  /// Templates pushed by the phone, newest first (raw JSON). Cached here so
+  /// the Templates screen survives tab switches; the broadcast stream
+  /// stays for live listeners.
+  final List<Map<String, dynamic>> _phoneTemplates = [];
+
   final Set<int> _held = {};
+
+  /// Buttons currently held down (phone + keyboard sources combined).
   final Set<int> _pressedButtons = {};
   final List<int> _recentKeys = [];
 
@@ -113,14 +125,27 @@ class MapperEngine extends ChangeNotifier {
   /// Human-readable vJoy state ('driver missing', 'device busy', ...).
   String get vjoyNote => _vjoyNote;
 
-  /// True when a virtual Xbox 360 pad is plugged in through ViGEm.
-  bool get x360Active => _x360 != null;
+  /// vJoy interface version (0 when the driver is missing/disabled) — for
+  /// the Settings diagnostics line.
+  int get vjoyDriverVersion => _vjoy?.driverVersion ?? 0;
+
+  /// True when the vJoy interface DLL and driver versions match — a
+  /// mismatch is the classic "weird inputs after an update" cause.
+  bool get vjoyDriverMatches => _vjoy?.driverMatches ?? false;
+
+  /// Re-opens the vJoy/ViGEm libraries and re-acquires the devices — the
+  /// "installed the driver while the app was running" fix (no restart
+  /// needed).
+  void rescanDevices() {
+    _vjoy = Vjoy.tryOpen();
+    _applyDevice();
+    _vigem = Vigem.tryOpen();
+    _applyX360();
+    notifyListeners();
+  }
 
   /// Human-readable X360 emulation state ('', 'driver missing', ...).
   String get x360Note => _x360Note;
-
-  /// True when the ViGEm client DLL loaded (driver may still be missing).
-  bool get vigemAvailable => _vigem != null;
 
   /// Mapping active? (the F8 hotkey toggles this).
   bool get enabled => _enabled;
@@ -135,9 +160,6 @@ class MapperEngine extends ChangeNotifier {
 
   /// Currently held virtual-key codes.
   Set<int> get heldKeys => Set.unmodifiable(_held);
-
-  /// vJoy button numbers currently pressed (1-based).
-  Set<int> get pressedButtons => Set.unmodifiable(_pressedButtons);
 
   /// Last key-downs, newest first, capped for the dashboard badges.
   List<int> get recentKeys => List.unmodifiable(_recentKeys);
@@ -157,12 +179,36 @@ class MapperEngine extends ChangeNotifier {
   /// True when the phone server is listening.
   bool get phoneServerRunning => _phoneLink?.running ?? false;
 
+  /// The current pairing token ('' while the phone link is off). Rides the
+  /// QR code and the discovery replies; the phone must echo it in hello.
+  String get phonePairingToken => _phoneLink?.pairingToken ?? '';
+
   /// Last phone-link startup error, if any.
   String? get phoneError => _phoneError;
 
   /// Templates pushed by the phone (raw JSON, validated by the screen).
   Stream<Map<String, dynamic>> get templatesFromPhone =>
       _templatesFromPhone.stream;
+
+  /// The cached, newest-first list the Templates screen renders.
+  List<Map<String, dynamic>> get phoneTemplates =>
+      List.unmodifiable(_phoneTemplates);
+
+  /// Forgets one template the phone pushed (Templates screen button).
+  void forgetPhoneTemplate(Map<String, dynamic> raw) {
+    _phoneTemplates.remove(raw);
+    notifyListeners();
+  }
+
+  /// Pushes one template back to the connected phone (Templates screen
+  /// "Send to phone"). The phone saves it as "From PC · <name>" and makes
+  /// it active. Returns false when no phone is connected.
+  bool sendTemplateToPhone(Map<String, dynamic> raw) {
+    final link = _phoneLink;
+    if (link == null || !link.connected) return false;
+    link.send(TemplateMsg(raw));
+    return true;
+  }
 
   // ---- Lifecycle ---------------------------------------------------------
 
@@ -181,11 +227,19 @@ class MapperEngine extends ChangeNotifier {
   }
 
   /// Live custom-axis outputs (ax1..ax4, each 0..1). Zero when mapping is
-  /// off or the phone went stale — the same rule as the phone pedals.
+  /// off, the phone went stale or the axis has no fader on the active
+  /// phone page — the same rule as the phone pedals.
   List<double> get auxOut => [
         for (var i = 0; i < 4; i++)
-          _enabled && _phoneFresh() ? _phoneAux[i].clamp(0.0, 1.0) : 0,
+          _enabled && _phoneFresh() && _phoneAuxActive[i]
+              ? _phoneAux[i].clamp(0.0, 1.0)
+              : 0,
       ];
+
+  /// True when the phone actively drives custom axis [i] (a fader for it
+  /// exists on its current page).
+  bool auxActive(int i) =>
+      _enabled && _phoneFresh() && _phoneAuxActive[i];
 
   @override
   void dispose() {
@@ -212,6 +266,10 @@ class MapperEngine extends ChangeNotifier {
     if (next.x360Enabled != old.x360Enabled) _applyX360();
     if (next.phoneEnabled != old.phoneEnabled) {
       next.phoneEnabled ? unawaited(_startPhone()) : unawaited(_stopPhone());
+    } else if (next.phonePort != old.phonePort) {
+      // A new port needs a new server: stop first (awaited) so _startPhone
+      // doesn't return early while the old link is still around.
+      unawaited(_stopPhone().then((_) => _startPhone()));
     }
     _resetOutputs();
     notifyListeners();
@@ -413,11 +471,17 @@ class MapperEngine extends ChangeNotifier {
         _phoneBr = brake;
         for (var i = 0; i < 4; i++) {
           _phoneAux[i] = i < aux.length ? aux[i] : 0;
+          _phoneAuxActive[i] = i < aux.length;
         }
         _phoneButtons
           ..clear()
           ..addAll(buttons);
         _phoneLastSeenMs = _nowMs();
+        // Buttons apply at once — no waiting for the next tick (up to
+        // tickMs of extra latency on every tap).
+        if (_enabled && (_acquired || _x360 != null)) {
+          _applyPhoneButtons();
+        }
       case ToggleMsg():
         setEnabled(!enabled);
       case HelloMsg():
@@ -428,6 +492,9 @@ class MapperEngine extends ChangeNotifier {
         break; // phone-bound; the UDP channel is handled inside PhoneLink
       case TemplateMsg(:final template):
         _templatesFromPhone.add(template);
+        _phoneTemplates
+          ..removeWhere((t) => t['name'] == template['name'])
+          ..insert(0, template);
         notifyListeners();
     }
   }
@@ -471,15 +538,29 @@ class MapperEngine extends ChangeNotifier {
     _phoneSub = link.events.listen(_onPhoneMsg);
     _phoneClientSub = link.clientChanges.listen((up) {
       if (!up) {
+        // Confirmed disconnect: release the buttons AND neutralize the
+        // analog state at once — waiting for the 500 ms freshness timeout
+        // lets the last wheel angle keep driving the car.
         _phoneButtons.clear();
+        _phoneSteer = 0;
+        _phoneTh = 0;
+        _phoneBr = 0;
+        for (var i = 0; i < 4; i++) {
+          _phoneAux[i] = 0;
+          _phoneAuxActive[i] = false;
+        }
+        _phoneLastSeenMs = -100000; // stale immediately
         _releasePhoneButtons();
+        _writeAxes();
+        _updateX360();
       }
       notifyListeners();
     });
     // UDP discovery is optional: QR pairing works even when 5556 is taken.
     final disco = DiscoveryResponder();
-    final (dok, derr) =
-        await disco.start(wsPortProvider: () => _phoneLink?.port ?? 0);
+    final (dok, derr) = await disco.start(
+        wsPortProvider: () => _phoneLink?.port ?? 0,
+        tokenProvider: () => _phoneLink?.pairingToken ?? '');
     if (dok) {
       _discovery = disco;
     } else {
@@ -495,6 +576,13 @@ class MapperEngine extends ChangeNotifier {
     _phoneSub = null;
     _phoneClientSub = null;
     _phoneButtons.clear();
+    _phoneSteer = 0;
+    _phoneTh = 0;
+    _phoneBr = 0;
+    for (var i = 0; i < 4; i++) {
+      _phoneAux[i] = 0;
+      _phoneAuxActive[i] = false;
+    }
     _releasePhoneButtons();
     await _discovery?.stop();
     _discovery = null;
@@ -603,8 +691,10 @@ class MapperEngine extends ChangeNotifier {
       throttle: throttleOut,
       brake: brakeOut,
       buttons: _pressedButtons,
-      aux1: aux[0],
-      aux2: aux[1],
+      // Custom faders center the right thumbstick when nothing drives
+      // them — 0 would mean "stuck hard up-left" (issue #3).
+      aux1: auxActive(0) ? aux[0] : 0.5,
+      aux2: auxActive(1) ? aux[1] : 0.5,
     );
     target.update(X360Update(
       buttons: fields.buttons,

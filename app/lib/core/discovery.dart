@@ -21,7 +21,12 @@ class DiscoveryResponder {
 
   /// [wsPortProvider] must return the *bound* phone-link port (it may
   /// have shifted from the requested one when ports were busy).
-  Future<(bool, String?)> start({required int Function() wsPortProvider}) async {
+  /// [tokenProvider] supplies the current pairing token so a discovered
+  /// URL authenticates like a scanned QR.
+  Future<(bool, String?)> start({
+    required int Function() wsPortProvider,
+    String Function()? tokenProvider,
+  }) async {
     if (_sock != null) return (true, null);
     final RawDatagramSocket sock;
     try {
@@ -43,12 +48,16 @@ class DiscoveryResponder {
       }
       final port = wsPortProvider();
       if (port < 1) return;
+      final token = tokenProvider?.call() ?? '';
       // Answer from every LAN IPv4 so multi-homed machines work.
       PhoneLink.lanIps().then((ips) {
         for (final ip in ips) {
           try {
-            sock.send(utf8.encode('$discoveryReplyPrefix'
-                'ws://$ip:$port'), dg.address, dg.port);
+            final url = token.isEmpty
+                ? 'ws://$ip:$port'
+                : 'ws://$ip:$port/?tk=$token';
+            sock.send(utf8.encode('$discoveryReplyPrefix$url'),
+                dg.address, dg.port);
           } on SocketException catch (_) {
             // one interface down; the others still answer
           }
