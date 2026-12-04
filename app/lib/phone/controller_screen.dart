@@ -5,6 +5,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -64,6 +65,21 @@ class _ControllerScreenState extends State<ControllerScreen> {
     phoneSession.addListener(_onSession);
     _lastTickMs = DateTime.now().millisecondsSinceEpoch;
     _restartSendTimer();
+    _maybeShowEditTip();
+  }
+
+  /// One-time nudge toward the layout editor (menu → Edit layout) — the
+  /// single most-missed feature of the controller.
+  Future<void> _maybeShowEditTip() async {
+    if (templatePrefs.editTipShown) return;
+    await templatePrefs.markEditTipShown();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      content: Text('Tip: menu (⋮) → Edit layout to move pedals, buttons '
+          'and switches anywhere you like.'),
+      behavior: SnackBarBehavior.floating,
+      duration: const Duration(seconds: 5),
+    ));
   }
 
   /// Send cadence: 20 ms on the WebSocket, 10 ms (100 Hz) once the UDP
@@ -122,15 +138,16 @@ class _ControllerScreenState extends State<ControllerScreen> {
     final steer =
         (wheel + _tiltSteer + inputs.stickL.value.dx + inputs.stickR.value.dx)
             .clamp(-1.0, 1.0);
-    final thr = _max5(inputs.gas.value, inputs.sliderGas.value,
-            inputs.tiltGas.value, _up(inputs.stickL.value),
-            _up(inputs.stickR.value))
-        .clamp(0.0, 1.0);
-    final brk = _max5(inputs.brake.value, inputs.sliderBrake.value,
-            inputs.tiltBrake.value, _down(inputs.stickL.value),
-            _down(inputs.stickR.value))
-        .clamp(0.0, 1.0);
-    _lastSteerSent = steer;
+    final thr = math.max(
+        math.max(
+            math.max(inputs.gas.value, inputs.sliderGas.value),
+            math.max(inputs.tiltGas.value, _up(inputs.stickL.value))),
+        _up(inputs.stickR.value)).clamp(0.0, 1.0);
+    final brk = math.max(
+        math.max(
+            math.max(inputs.brake.value, inputs.sliderBrake.value),
+            math.max(inputs.tiltBrake.value, _down(inputs.stickL.value))),
+        _down(inputs.stickR.value)).clamp(0.0, 1.0);
     _tickCount++;
     final aux = _auxValues();
     if (phoneSession.udpActive && _tickCount % 25 != 0) {
@@ -144,45 +161,45 @@ class _ControllerScreenState extends State<ControllerScreen> {
   }
 
   double _lastWheelValue = 0;
-  double _lastSteerSent = 0;
 
   static double _up(Offset s) => s.dy < 0 ? -s.dy : 0;
   static double _down(Offset s) => s.dy > 0 ? s.dy : 0;
-  static double _max4(double a, double b, double c, double d) {
-    var m = a;
-    if (b > m) m = b;
-    if (c > m) m = c;
-    if (d > m) m = d;
-    return m;
-  }
-
-  static double _max5(double a, double b, double c, double d, double e) {
-    var m = _max4(a, b, c, d);
-    if (e > m) m = e;
-    return m;
-  }
 
   void _setButton(int btn, bool down) {
     inputs.setButton(btn, down);
-    // Button edges go out immediately — no 50 ms quantization on taps.
+    // Button edges go out immediately with the FULL aggregated state (same
+    // build as the periodic tick) — no 50 ms quantization on taps and no
+    // one-frame throttle drop while a fader or tilt pedal is down.
     if (phoneSession.connected) {
-      phoneSession.sendState(_lastSteerSent, inputs.gas.value,
-          inputs.brake.value, inputs.buttons, _auxValues());
+      _send();
     }
   }
 
-  /// Live custom-axis fader values (ax1..ax4), each 0..1.
-  List<double> _auxValues() => [
-        inputs.aux1.value,
-        inputs.aux2.value,
-        inputs.aux3.value,
-        inputs.aux4.value,
-      ];
+  /// Live custom-axis fader values (ax1..ax4), each 0..1. Only faders that
+  /// actually exist on the active page ride the frame: an empty list tells
+  /// the receiver "no custom axes right now", which is what centers the X360
+  /// right thumbstick on layouts without ax faders instead of jamming it
+  /// hard left.
+  List<double> _auxValues() {
+    final tpl = _tpl;
+    if (tpl == null || _page < 0 || _page >= tpl.pages.length) {
+      return const [];
+    }
+    final hasAux = tpl.pages[_page].elements.any(
+        (e) => e.kind == ElKind.slider && e.axis.startsWith('ax'));
+    if (!hasAux) return const [];
+    return [
+      inputs.aux1.value,
+      inputs.aux2.value,
+      inputs.aux3.value,
+      inputs.aux4.value,
+    ];
+  }
 
   // ---- tilt ----------------------------------------------------------------
 
   /// One accelerometer subscription serves both tilt steering (x axis) and
-  /// gyro pedals (y axis); it runs only while at least one is enabled.
+  /// tilt pedals (y axis); it runs only while at least one is enabled.
   void _ensureSensor() {
     _tiltSub?.cancel();
     _tiltSub = null;
@@ -254,7 +271,16 @@ class _ControllerScreenState extends State<ControllerScreen> {
               templateName: tpl?.name ?? 'No template',
               pages: pages,
               page: _page,
-              onPage: (i) => setState(() => _page = i),
+              onPage: (i) {
+                // Leaving a page must release what it held: the widget leaves
+                // the tree mid-press, its onPanEnd never fires, and a held
+                // button (HORN…) would stay down on the PC until re-tapped.
+                if (inputs.buttons.isNotEmpty) {
+                  inputs.clearButtons();
+                  if (phoneSession.connected) _send();
+                }
+                setState(() => _page = i);
+              },
               onMenu: _openMenu,
             ),
             Expanded(
@@ -456,7 +482,7 @@ class _ControllerScreenState extends State<ControllerScreen> {
                 trailing: Switch(value: _tiltOn, onChanged: _toggleTilt)),
             _menuTile(Icons.straighten, 'Re-center tilt',
                 onTap: () => _tiltZero = _tiltRawX),
-            _menuTile(Icons.upgrade, 'Gyro pedals (tilt = gas/brake)',
+            _menuTile(Icons.upgrade, 'Tilt pedals (tilt = gas/brake)',
                 trailing: Switch(value: _pedalsOn, onChanged: _togglePedals)),
             _menuTile(Icons.vertical_align_center, 'Re-center pedals',
                 onTap: () => _pedalZero = _pedalRawY),
@@ -493,6 +519,10 @@ class _ControllerScreenState extends State<ControllerScreen> {
         await Navigator.of(context)
             .push(MaterialPageRoute(builder: (_) => const EditorScreen()));
         if (mounted) {
+          // The layout under the finger may have changed pages entirely —
+          // release everything so nothing stays stuck down.
+          inputs.clearButtons();
+          if (phoneSession.connected) _send();
           setState(() => _tpl = templatePrefs.active);
         }
       case 'templates':
@@ -533,6 +563,10 @@ class _ControllerScreenState extends State<ControllerScreen> {
     );
     if (name != null) {
       await templatePrefs.setActive(name);
+      if (inputs.buttons.isNotEmpty) {
+        inputs.clearButtons();
+        if (phoneSession.connected) _send();
+      }
       setState(() {
         _tpl = templatePrefs.active;
         _page = 0;
