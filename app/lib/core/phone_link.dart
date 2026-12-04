@@ -34,8 +34,22 @@ class PhoneLink {
   /// earlier session are ignored.
   String _udpToken = '';
 
+  /// Pairing token for this server run: it rides the QR URL (`?tk=…`), the
+  /// discovery replies and the served controller page, and the phone must
+  /// present it in its hello frame. A WebSocket session that never proves
+  /// it within [authTimeout] is closed — the same rule the UDP channel
+  /// already used (LAN pairing, issue #3).
+  String _wsToken = '';
+
+  /// How long a fresh WebSocket has to say hello with the right token.
+  static const Duration authTimeout = Duration(seconds: 5);
+
   int? port;
   String phoneName = 'Phone';
+
+  /// The QR/discovery pairing token for the current server run ('' while
+  /// the server is stopped).
+  String get pairingToken => _wsToken;
 
   final _events = StreamController<PhoneMsg>.broadcast();
   final _clientChanges = StreamController<bool>.broadcast();
@@ -69,6 +83,7 @@ class PhoneLink {
     }
     _http = server;
     this.port = server.port;
+    _wsToken = _newToken();
     _httpSub = server.listen(_onRequest, onError: (_) {});
     // The UDP input channel is best-effort: without it the phone keeps
     // sending state over the WebSocket (old receivers did exactly that).
@@ -130,6 +145,7 @@ class PhoneLink {
     final udp = _udp;
     _udp = null;
     _udpToken = '';
+    _wsToken = '';
     try {
       udp?.close();
     } on SocketException {
@@ -141,7 +157,7 @@ class PhoneLink {
     phoneName = 'Phone';
     try {
       await http?.close(force: true);
-    } on SocketException catch (_) {
+    } on SocketException {
       // port already gone
     }
   }
@@ -184,7 +200,7 @@ class PhoneLink {
             req.response.headers.contentType =
                 ContentType('text', 'html', charset: 'utf-8');
             req.response.headers.set('Cache-Control', 'no-store');
-            req.response.add(bytes);
+            req.response.add(_pageWithPairingToken(bytes));
             await req.response.close();
           } else {
             _httpText(req, 200, 'phone page not bundled');
@@ -211,6 +227,21 @@ class PhoneLink {
     req.response.close();
   }
 
+  /// The controller page ships a `__RINGX_TOKEN__` placeholder; serving
+  /// swaps in the live pairing token so the browser page can authenticate
+  /// like the app does. Pages without the placeholder (older assets) are
+  /// served unchanged.
+  List<int> _pageWithPairingToken(List<int> bytes) {
+    if (_wsToken.isEmpty) return bytes;
+    try {
+      final page = utf8.decode(bytes);
+      if (!page.contains('__RINGX_TOKEN__')) return bytes;
+      return utf8.encode(page.replaceAll('__RINGX_TOKEN__', _wsToken));
+    } on FormatException {
+      return bytes; // not valid UTF-8: serve it untouched
+    }
+  }
+
   void _attach(WebSocket ws) {
     if (_client != null) {
       // One phone at a time — mirrors the Python server (close 1008).
@@ -222,33 +253,62 @@ class PhoneLink {
     _client = ws;
     // Detect dead phones quickly: server-side pings every 5 s.
     ws.pingInterval = const Duration(seconds: 5);
-    // Rotate the UDP session token and tell the phone the fast channel.
-    // Phones without UDP support ignore this and stay on the WebSocket.
-    _udpToken = _newToken();
-    final udpPort = this.udpPort;
-    if (udpPort != null) {
-      send(NetMsg(udpPort: udpPort, token: _udpToken));
+    var authed = false;
+    Timer? authDeadline;
+    void reject(String reason) {
+      authDeadline?.cancel();
+      try {
+        ws.close(4001, reason);
+      } on StateError catch (_) {}
+      _detach();
     }
+    authDeadline = Timer(authTimeout, () {
+      if (!authed) reject('pairing timeout');
+    });
     _clientSub = ws.listen(
       (data) {
-        if (data is String) {
-          final msg = PhoneMsg.tryDecode(data);
-          if (msg != null) {
-            if (msg is HelloMsg) phoneName = msg.name;
-            _events.add(msg);
-          }
+        if (data is! String || data.length > 4096) {
+          // Binary frames and oversized payloads are ignored (junk guard,
+          // python parity), keeping the session alive.
+          return;
         }
-        // Binary frames are ignored (junk), keeping the session alive.
+        final msg = PhoneMsg.tryDecode(data);
+        if (msg == null) return;
+        if (!authed) {
+          // The first frame must be a hello carrying the current pairing
+          // token — anything else (old builds, wrong code, state-first
+          // clients) is refused exactly like a tokenless UDP datagram.
+          if (msg is HelloMsg && msg.token == _wsToken) {
+            authed = true;
+            authDeadline?.cancel();
+            phoneName = msg.name;
+            // Rotate the UDP session token and tell the phone the fast
+            // channel. Phones without UDP support ignore this and stay on
+            // the WebSocket.
+            _udpToken = _newToken();
+            final udpPort = this.udpPort;
+            if (udpPort != null) {
+              send(NetMsg(udpPort: udpPort, token: _udpToken));
+            }
+            _events.add(msg);
+            _clientChanges.add(true);
+          } else {
+            reject('wrong pairing code');
+          }
+          return;
+        }
+        _events.add(msg);
       },
       onDone: () {
+        authDeadline?.cancel();
         _detach();
       },
       onError: (_) {
+        authDeadline?.cancel();
         _detach();
       },
       cancelOnError: true,
     );
-    _clientChanges.add(true);
   }
 
   void _detach() {

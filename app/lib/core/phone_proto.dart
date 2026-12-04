@@ -21,7 +21,8 @@ sealed class PhoneMsg {
   String encode() => jsonEncode(toJson());
 
   /// Decodes one frame. Returns null for junk (mirrors the Python server:
-  /// invalid JSON, non-objects and unknown types are dropped silently).
+  /// invalid JSON, non-objects, unknown types and payloads with wrong-typed
+  /// fields are all dropped silently — parsing never throws upward).
   static PhoneMsg? tryDecode(String raw) {
     Object? decoded;
     try {
@@ -30,16 +31,22 @@ sealed class PhoneMsg {
       return null;
     }
     if (decoded is! Map) return null;
-    final json = Map<String, dynamic>.from(decoded);
-    return switch (json['t']) {
-      'state' => PhoneStateMsg.fromJson(json),
-      'toggle' => const ToggleMsg(),
-      'stat' => StatMsg.fromJson(json),
-      'hello' => HelloMsg.fromJson(json),
-      'tpl' => TemplateMsg.fromJson(json),
-      'net' => NetMsg.fromJson(json),
-      _ => null,
-    };
+    try {
+      final json = Map<String, dynamic>.from(decoded);
+      return switch (json['t']) {
+        'state' => PhoneStateMsg.fromJson(json),
+        'toggle' => const ToggleMsg(),
+        'stat' => StatMsg.fromJson(json),
+        'hello' => HelloMsg.fromJson(json),
+        'tpl' => TemplateMsg.fromJson(json),
+        'net' => NetMsg.fromJson(json),
+        _ => null,
+      };
+    } on TypeError {
+      return null; // wrong-typed field: junk, not a crash
+    } on RangeError {
+      return null;
+    }
   }
 }
 
@@ -48,6 +55,9 @@ double _clamp(num? v, double min, double max) {
   if (d.isNaN) return 0;
   return d < min ? min : (d > max ? max : d);
 }
+
+/// A wrong-typed JSON value reads as its fallback (never throws).
+num? _num(Object? v) => v is num ? v : null;
 
 /// Phone -> PC, sent continuously (~20 Hz): live controller state.
 final class PhoneStateMsg extends PhoneMsg {
@@ -112,9 +122,9 @@ final class PhoneStateMsg extends PhoneMsg {
           if (rawAx[i] is num) _clamp(rawAx[i], 0.0, 1.0),
     ];
     return PhoneStateMsg(
-      steer: _clamp(json['s'], -1.0, 1.0),
-      throttle: _clamp(json['th'], 0.0, 1.0),
-      brake: _clamp(json['br'], 0.0, 1.0),
+      steer: _clamp(_num(json['s']), -1.0, 1.0),
+      throttle: _clamp(_num(json['th']), 0.0, 1.0),
+      brake: _clamp(_num(json['br']), 0.0, 1.0),
       buttons: buttons,
       token: tk is String ? tk : '',
       aux: aux,
@@ -149,26 +159,39 @@ final class StatMsg extends PhoneMsg {
       json['enabled'] is bool ? StatMsg(enabled: json['enabled'] as bool) : null;
 }
 
-/// Phone -> PC right after connecting: who is calling.
+/// Phone -> PC right after connecting: who is calling. [token] carries the
+/// pairing token from the QR URL — the PC drops any session whose first
+/// frame is not a hello with the current token (LAN pairing, issue #3).
 final class HelloMsg extends PhoneMsg {
-  const HelloMsg({required this.name, this.version = 1});
+  const HelloMsg({required this.name, this.version = 1, this.token = ''});
 
   /// Human label for the dashboard ('Redmi Note 12', 'Poco X5', ...).
   final String name;
 
   final int version;
 
+  /// Pairing token from the receiver's QR (empty on old builds — the
+  /// receiver rejects those with a "pairing code required" close).
+  final String token;
+
   @override
   PhoneMsgKind get kind => PhoneMsgKind.hello;
 
   @override
-  Map<String, dynamic> toJson() => {'t': 'hello', 'name': name, 'ver': version};
+  Map<String, dynamic> toJson() => {
+        't': 'hello',
+        'name': name,
+        'ver': version,
+        if (token.isNotEmpty) 'tk': token,
+      };
 
   static HelloMsg? fromJson(Map<String, dynamic> json) {
     final name = json['name'];
     if (name is! String) return null;
+    final tk = json['tk'];
     return HelloMsg(
-        name: name.length > 40 ? name.substring(0, 40) : name);
+        name: name.length > 40 ? name.substring(0, 40) : name,
+        token: tk is String && tk.length <= 64 ? tk : '');
   }
 }
 
