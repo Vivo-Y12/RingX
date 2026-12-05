@@ -917,14 +917,20 @@ def test_wsserver():
     miss = WsClient(port).http("/nope")
     check("unknown path -> 404", miss.startswith(b"HTTP/1.1 404"))
 
-    # websocket session
+    # websocket session — hello with the pairing token first
     cli = WsClient(port)
     head = cli.handshake()
     check("101 + accept header", "101" in head
           and "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" in head)
     import time as _t
+    import json as _j
     _t.sleep(0.05)
-    check("connect event queued", link.connected)
+    # before hello the link is not connected yet
+    check("connect only after hello", not link.connected)
+    cli.send_text(_j.dumps({"t": "hello", "name": "Test Phone",
+                            "tk": link._token}))
+    _t.sleep(0.05)
+    check("connect event queued after hello", link.connected)
     kind, payload = link.events.get_nowait()
     check("connect event kind", kind == "connect")
 
@@ -1005,6 +1011,14 @@ def test_wsserver():
             got = p
     check("session survives junk", got and got["s"] == -1)
 
+    # ping is answered with pong
+    import struct as _st2
+    mask = os.urandom(4)
+    cli.sock.sendall(bytes([0x89, 0x80 | 4]) + mask
+                     + bytes(b ^ mask[i & 3] for i, b in enumerate(b"ping")))
+    opcode, payload = cli.recv_frame()
+    check("ping answered with pong", opcode == 0xA and payload == b"ping")
+
     # server -> phone push
     link.send_stat(True)
     opcode, payload = cli.recv_frame()
@@ -1012,7 +1026,7 @@ def test_wsserver():
     check("stat push reaches phone", opcode == 1
           and _j.loads(payload.decode()) == {"t": "stat", "enabled": True})
 
-    # second client is politely rejected (one phone at a time)
+    # second client while one is connected: politely rejected (1008)
     cli2 = WsClient(port)
     head2 = cli2.handshake()
     opcode2, payload2 = cli2.recv_frame()
@@ -1021,15 +1035,8 @@ def test_wsserver():
           and struct.unpack(">H", payload2[:2])[0] == 1008)
     cli2.close()
 
-    # ping is answered with pong
-    import struct as _st
-    mask = os.urandom(4)
-    cli.sock.sendall(bytes([0x89, 0x80 | 4]) + mask
-                     + bytes(b ^ mask[i & 3] for i, b in enumerate(b"ping")))
-    opcode, payload = cli.recv_frame()
-    check("ping answered with pong", opcode == 0xA and payload == b"ping")
-
     # clean close handshake
+    import struct as _st
     mask = os.urandom(4)
     cli.sock.sendall(bytes([0x88, 0x80 | 2]) + mask
                      + bytes(b ^ mask[i & 3] for i, b in enumerate(b"\x03\xe8")))
@@ -1039,6 +1046,20 @@ def test_wsserver():
     cli.close()
     _t.sleep(0.1)
     check("disconnect event after close", not link.connected)
+    check("udp token cleared after disconnect",
+          not link._udp_token)
+
+    # with the slot free again, a hello with the wrong token is refused
+    # (4001) - the same frame a tokenless UDP datagram gets.
+    bad = WsClient(port)
+    bad.handshake()
+    bad.send_text(_j.dumps({"t": "hello", "name": "Bad",
+                            "tk": "wrong-token"}))
+    opcode_bad, payload_bad = bad.recv_frame()
+    check("wrong pairing code closed with 4001",
+          opcode_bad == 0x8
+          and struct.unpack(">H", payload_bad[:2])[0] == 4001)
+    bad.close()
 
     # restart on the same object works (stop -> start)
     link.stop()
@@ -1080,9 +1101,9 @@ def test_discovery():
                 break
     except OSError:
         pass
-    check("discovery reply carries this PC's ws url",
+    check("discovery reply carries this PC's ws url + pairing token",
           reply is not None and reply.startswith("ws://")
-          and reply.endswith(f":{link.port}"))
+          and f":{link.port}/" in reply and "?tk=" in reply)
     # drain extra replies (multi-homed machines answer once per interface)
     cli.settimeout(0.2)
     try:
@@ -1124,6 +1145,17 @@ def test_phone_html():
     check("no external resources", not ext)
     check("portrait hint", 'orientation: portrait' in html)
     check("tilt mode present", "deviceorientation" in html)
+    # pairing: the page carries the token placeholder the PC swaps in
+    check("pairing token placeholder", "__RINGX_TOKEN__" in html)
+    check("hello frame sent on open", '"hello"' in html
+          and '"Browser phone"' in html)
+    # the APK asset and the portable page must stay byte-identical
+    twin = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "..", "..", "app", "assets", "phone.html")
+    if os.path.exists(twin):
+        with open(twin, "rb") as f:
+            check("app asset and portable page are byte-identical",
+                  f.read() == html.encode("utf-8"))
 
     # JS syntax check with node
     m = re.search(r"<script>(.*)</script>", html, re.S)
@@ -1203,6 +1235,10 @@ while b"\r\n\r\n" not in buf:
     buf += s.recv(4096)
 assert b"101 Switching Protocols" in buf, buf[:200]
 buf = buf.split(b"\r\n\r\n", 1)[1]
+
+# pair first (hello with the current token), like every real client
+s.sendall(frame(json.dumps({{"t": "hello", "name": "Test phone",
+                            "tk": link._token}}).encode()))
 
 # wait for the net handshake frame and then the engine's stat push; the
 # net frame (UDP fast channel) arrives first. Drain every complete frame

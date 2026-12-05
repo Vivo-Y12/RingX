@@ -11,6 +11,7 @@
 /// timer just reads the values. Visual updates and input are decoupled.
 library;
 
+import 'dart:async' show unawaited;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show setEquals;
@@ -117,7 +118,10 @@ class _WheelWidgetState extends State<WheelWidget> {
     }
     final atLimit = angle.abs() >= cfg.maxAngleDeg - 0.5;
     if (atLimit && !_lockTickSide) {
-      HapticFeedback.selectionClick();
+      // Fire-and-forget: on devices with haptics off the platform channel
+      // can reject, and an unhandled async error on every lock hit is worse
+      // than a dropped tick.
+      unawaited(HapticFeedback.selectionClick());
       _lockTickSide = true;
     } else if (!atLimit) {
       _lockTickSide = false;
@@ -1481,7 +1485,7 @@ class _SliderPainter extends CustomPainter {
             Rect.fromLTRB(track.left, track.top,
                 track.left + track.width * v, track.bottom),
             const Radius.circular(3)),
-        Paint()..color = kLedGreen.withValues(alpha: 0.55),
+        Paint()..color = color.withValues(alpha: 0.55),
       );
     }
     final thumbX = track.left + track.width * v;
@@ -1501,7 +1505,7 @@ class _SliderPainter extends CustomPainter {
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2
-        ..color = kLedGreen,
+        ..color = color,
     );
     // End labels.
     ElementSurface.label(
@@ -1511,7 +1515,7 @@ class _SliderPainter extends CustomPainter {
           canvas,
           '${(v * 100).round()}%',
           Offset(rect.right - inset - 8, rect.top + 9),
-          color: kLedGreen,
+          color: color,
           size: 9);
     }
   }
@@ -1523,7 +1527,7 @@ class _SliderPainter extends CustomPainter {
 
 /// PRND gear selector — momentary press (150 ms) per chip, so games that
 /// expect single inputs work.
-class PrndWidget extends StatelessWidget {
+class PrndWidget extends StatefulWidget {
   const PrndWidget({
     super.key,
     required this.baseButton,
@@ -1542,12 +1546,37 @@ class PrndWidget extends StatelessWidget {
   final String? skin;
   final bool enabled;
 
+  @override
+  State<PrndWidget> createState() => _PrndWidgetState();
+}
+
+class _PrndWidgetState extends State<PrndWidget> {
   static const _labels = ['P', 'R', 'N', 'D'];
+
+  /// Bumped on every tap; the 150 ms release callback only fires while its
+  /// generation still matches — the widget (and its inputs) can be disposed
+  /// while the release is pending (page switch, template change).
+  int _generation = 0;
+
+  @override
+  void dispose() {
+    _generation++;
+    super.dispose();
+  }
+
+  void _tap(int i) {
+    widget.onButton((widget.baseButton + i, true));
+    final gen = ++_generation;
+    Future.delayed(const Duration(milliseconds: 150), () {
+      if (!mounted || gen != _generation) return;
+      widget.onButton((widget.baseButton + i, false));
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     return SkinBackdrop(
-      skin: skin,
+      skin: widget.skin,
       radius: 10,
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
@@ -1556,15 +1585,10 @@ class PrndWidget extends StatelessWidget {
             Expanded(
               child: _GearChip(
                 label: _labels[i],
-                highlight: i == activeGear,
-                enabled: enabled,
-                translucent: skin != null,
-                onTap: () {
-                  onButton((baseButton + i, true));
-                  Future.delayed(const Duration(milliseconds: 150), () {
-                    onButton((baseButton + i, false));
-                  });
-                },
+                highlight: i == widget.activeGear,
+                enabled: widget.enabled,
+                translucent: widget.skin != null,
+                onTap: () => _tap(i),
               ),
             ),
         ],

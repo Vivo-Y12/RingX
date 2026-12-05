@@ -24,16 +24,23 @@ def _clamp_float(v, lo, hi, fallback):
 
 
 class AxisConfig:
-    """Tuning for one analog axis (all values validated on load)."""
+    """Tuning for one analog axis (all values validated on load).
 
-    __slots__ = ("attack_ms", "decay_ms", "curve", "anti_dz")
+    Mirrors the receiver app's AxisConfig field-for-field, including
+    steer_limit and neutral_offset, so both editions shape identically.
+    """
+
+    __slots__ = ("attack_ms", "decay_ms", "curve", "anti_dz",
+                 "steer_limit", "neutral_offset")
 
     def __init__(self, attack_ms=350, decay_ms=180, curve="smooth",
-                 anti_dz=0.05):
+                 anti_dz=0.05, steer_limit=1.0, neutral_offset=0.0):
         self.attack_ms = _clamp_int(attack_ms, 10, 5000, 350)
         self.decay_ms = _clamp_int(decay_ms, 10, 5000, 180)
         self.curve = curve if curve in CURVES else "smooth"
         self.anti_dz = _clamp_float(anti_dz, 0.0, 0.25, 0.05)
+        self.steer_limit = _clamp_float(steer_limit, 0.3, 1.0, 1.0)
+        self.neutral_offset = _clamp_float(neutral_offset, -0.3, 0.3, 0.0)
 
     def __eq__(self, other):
         return isinstance(other, AxisConfig) and self.to_dict() == \
@@ -41,13 +48,16 @@ class AxisConfig:
 
     def to_dict(self):
         return {"attack_ms": self.attack_ms, "decay_ms": self.decay_ms,
-                "curve": self.curve, "anti_dz": self.anti_dz}
+                "curve": self.curve, "anti_dz": self.anti_dz,
+                "steer_limit": self.steer_limit,
+                "neutral_offset": self.neutral_offset}
 
     @classmethod
     def from_dict(cls, d):
         d = d if isinstance(d, dict) else {}
         return cls(d.get("attack_ms"), d.get("decay_ms"),
-                   d.get("curve"), d.get("anti_dz"))
+                   d.get("curve"), d.get("anti_dz"),
+                   d.get("steer_limit"), d.get("neutral_offset"))
 
 
 class AxisShaper:
@@ -77,18 +87,22 @@ class AxisShaper:
 
     @staticmethod
     def shape(v, cfg):
-        """Map a raw ramp magnitude through the curve and anti-deadzone floor."""
-        m = abs(v)
-        m = 0.0 if m > 1.0 else m
+        """Map a raw ramp magnitude through the curve and anti-deadzone
+        floor. Same order as the receiver app: neutral offset first (wheel
+        calibration), then the curve, then the output cap ('Steering
+        Limit'), then the anti-deadzone floor."""
+        raw = max(-1.0, min(1.0, v + cfg.neutral_offset))
+        m = abs(raw)
         if cfg.curve == "linear":
             out = m
         elif cfg.curve == "aggressive":
             out = 0.0 if m <= 0 else 1.0 - (1.0 - m) * (1.0 - m)
         else:  # smooth (smoothstep)
             out = m * m * (3.0 - 2.0 * m)
+        out *= cfg.steer_limit
         if 0.0 < out < cfg.anti_dz:
             out = cfg.anti_dz
-        return -out if v < 0 else out
+        return -out if raw < 0 else out
 
     def reset(self):
         self.value = 0.0

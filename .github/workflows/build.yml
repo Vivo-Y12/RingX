@@ -21,7 +21,7 @@ env:
 
 jobs:
   tests:
-    name: Portable test suite (109 checks)
+    name: Portable test suite (115 checks)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -50,6 +50,9 @@ jobs:
 
       - name: Pub get
         run: flutter pub get
+
+      - name: Analyze (static — errors fail the build)
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Dart unit tests
         run: flutter test
@@ -132,27 +135,42 @@ jobs:
           python tool/make_icon.py --android
 
       - name: Restore the release keystore (stable signature across builds)
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.android/ringx-release.keystore
-            android/key.properties
-          key: ringx-release-keystore-v1
-
-      - name: Create the keystore when missing
+        # Signing material never lives in the repo or a CI cache: the keystore
+        # itself is base64 in the RINGX_KEYSTORE_B64 secret and the passwords
+        # in RINGX_KEYSTORE_PASS / RINGX_KEY_ALIAS. Without the secrets the
+        # job still builds — with a throwaway per-run key (reinstall the APK
+        # when upgrading between such builds). To set them up once:
+        #   openssl rand -hex 12                     # your password
+        #   keytool -genkeypair -keystore ringx.keystore -storetype PKCS12 \
+        #     -storepass <that password> -alias ringx -keypass <same> \
+        #     -keyalg RSA -keysize 2048 -validity 10950 \
+        #     -dname "CN=RingX, OU=Controller, O=RingX Project, C=IN"
+        #   base64 -w0 ringx.keystore                # -> RINGX_KEYSTORE_B64
+        #   (password -> RINGX_KEYSTORE_PASS, alias -> RINGX_KEY_ALIAS)
         run: |
-          # keytool never creates parent directories, and a fresh runner
-          # image has no ~/.android yet, so make it first.
-          mkdir -p "$HOME/.android"
-          if [ ! -f "$HOME/.android/ringx-release.keystore" ]; then
+          if [ -n "${{ secrets.RINGX_KEYSTORE_B64 }}" ] \
+              && [ -n "${{ secrets.RINGX_KEYSTORE_PASS }}" ]; then
+            mkdir -p "$HOME/.android"
+            echo "${{ secrets.RINGX_KEYSTORE_B64 }}" \
+              | base64 -d > "$HOME/.android/ringx-release.keystore"
+            printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "$HOME/.android/ringx-release.keystore" \
+              "${{ secrets.RINGX_KEYSTORE_PASS }}" \
+              "${{ secrets.RINGX_KEY_ALIAS || 'ringx' }}" \
+              "${{ secrets.RINGX_KEYSTORE_PASS }}" > android/key.properties
+          else
+            echo "::warning::no signing secrets — building with a throwaway key (stable signature needs RINGX_KEYSTORE_B64 + RINGX_KEYSTORE_PASS)"
+            mkdir -p "$HOME/.android"
+            PASS="$(openssl rand -hex 12)"
             keytool -genkeypair -v \
               -keystore "$HOME/.android/ringx-release.keystore" \
-              -storetype PKCS12 -storepass ringx0200 -alias ringx \
-              -keypass ringx0200 -keyalg RSA -keysize 2048 -validity 10950 \
+              -storetype PKCS12 -storepass "$PASS" -alias ringx \
+              -keypass "$PASS" -keyalg RSA -keysize 2048 -validity 10950 \
               -dname "CN=RingX, OU=Controller, O=RingX Project, C=IN"
+            printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "$HOME/.android/ringx-release.keystore" "$PASS" ringx "$PASS" \
+              > android/key.properties
           fi
-          printf 'storeFile=%s\nstorePassword=ringx0200\nkeyAlias=ringx\nkeyPassword=ringx0200\n' \
-            "$HOME/.android/ringx-release.keystore" > android/key.properties
 
       - name: Build the release APK (retries absorb Maven Central 429s)
         run: |

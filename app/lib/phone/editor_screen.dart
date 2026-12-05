@@ -8,6 +8,7 @@
 /// undo/redo cover every change.
 library;
 
+import 'dart:async' show unawaited;
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -18,6 +19,7 @@ import '../core/phone_proto.dart';
 import '../core/templates.dart';
 import 'design.dart';
 import 'editor_history.dart';
+import 'element_skins.dart';
 import 'elements.dart';
 import 'phone_app.dart';
 
@@ -45,6 +47,12 @@ class _EditorScreenState extends State<EditorScreen> {
   Offset _dragStartLocal = Offset.zero; // gesture start in canvas space
   Size _canvasSize = Size.zero;
 
+  // Resize/rotate state: which corner handle drives the drag and, for
+  // rotation, the pointer's angle around the element center last event.
+  (int, int)? _dragCorner; // width/height signs: (-1,-1)..(1,1)
+  double _lastRotateDeg = 0; // pointer angle around the pivot, degrees
+  Offset? _rotatePivot; // element center in handle-local pixels
+
   static const _gridStep = 1 / 24;
 
   Template get _tpl => _list[_tplIdx];
@@ -62,12 +70,22 @@ class _EditorScreenState extends State<EditorScreen> {
     _pushHistory();
   }
 
+  @override
+  void dispose() {
+    // Safety net for live (unpersisted) edits: label typing that never hit
+    // submit still lands on disk. Recorded changes were already saved.
+    unawaited(templatePrefs.saveAll(_list));
+    super.dispose();
+  }
+
   // ---- persistence ---------------------------------------------------------
 
-  Future<void> _commit({List<Template>? list}) async {
+  /// Applies [list] to the editor. `persist: false` is the live-drag path:
+  /// repaint only, the gesture end (or dispose) writes to disk once.
+  Future<void> _commit({List<Template>? list, bool persist = true}) async {
     final next = list ?? _list;
     _list = next;
-    await templatePrefs.saveAll(next);
+    if (persist) await templatePrefs.saveAll(next);
     if (mounted) setState(() {});
   }
 
@@ -111,20 +129,27 @@ class _EditorScreenState extends State<EditorScreen> {
 
   // ---- element mutation helpers --------------------------------------------
 
-  void _mutatePage(TplPage page, {bool record = true}) {
+  void _mutatePage(TplPage page,
+      {bool record = true, bool persist = true}) {
     final pages = [..._tpl.pages];
     pages[_page] = page;
     final next = [
       for (var i = 0; i < _list.length; i++)
         i == _tplIdx ? _tpl.copyWith(pages: pages) : _list[i],
     ];
-    record ? _commitRecorded(list: next) : _commit(list: next);
+    if (record) {
+      _commitRecorded(list: next);
+    } else {
+      _commit(list: next, persist: persist);
+    }
   }
 
-  void _updateElement(int i, TplElement e, {bool record = true}) {
+  void _updateElement(int i, TplElement e,
+      {bool record = true, bool persist = true}) {
     final els = [..._pageObj.elements];
     els[i] = e;
-    _mutatePage(_pageObj.copyWith(elements: els), record: record);
+    _mutatePage(_pageObj.copyWith(elements: els),
+        record: record, persist: persist);
   }
 
   void _addElement(ElKind kind) {
@@ -485,19 +510,45 @@ class _EditorScreenState extends State<EditorScreen> {
 
   void _onCanvasTap() => setState(() => _selIndex = null);
 
-  void _beginElementDrag(int index, Offset startLocal) {
+  void _beginElementDrag(int index, Offset startLocal, {(int, int)? corner}) {
     _dragIndex = index;
     _dragBase = _pageObj.elements[index];
     _dragStartLocal = startLocal;
+    _dragCorner = corner;
+    final base = _dragBase!;
+    final canvas = _canvasSize;
+    // Rotation pivot: the element center, expressed in the handle's local
+    // frame so atan2 angles are meaningful. The rotate handle sits at the
+    // top-center of the element box (handle origin = (w-16)/2 px from the
+    // left), so the center is (8, boxHeight/2) in handle-local pixels.
+    final short =
+        canvas.width < canvas.height ? canvas.width : canvas.height;
+    if (short > 0) {
+      _rotatePivot = Offset(8, base.h * short / 2);
+      _lastRotateDeg = _angleFromPivot(startLocal);
+    }
+  }
+
+  /// Pointer angle around the rotation pivot, in degrees (atan2, 0 = right).
+  double _angleFromPivot(Offset local) {
+    final pivot = _rotatePivot;
+    if (pivot == null) return 0;
+    final dx = local.dx - pivot.dx;
+    final dy = local.dy - pivot.dy;
+    return math.atan2(dy, dx) * 180 / math.pi;
   }
 
   void _endElementDrag() {
     if (_dragIndex != null) {
-      // The element was already mutated live; record one history point.
+      // The element was already mutated live; persist once and record one
+      // history point per gesture (not per pointer update).
+      unawaited(templatePrefs.saveAll(_list));
       _pushHistory();
     }
     _dragIndex = null;
     _dragBase = null;
+    _dragCorner = null;
+    _rotatePivot = null;
   }
 
   /// Move drag: translate the element center by the gesture vector, snapping
@@ -521,11 +572,14 @@ class _EditorScreenState extends State<EditorScreen> {
       x = x == 0.5 ? x : sx;
       y = y == 0.5 ? y : sy;
     }
-    _updateElement(i, base.copyWith(x: x, y: y), record: false);
+    _updateElement(i, base.copyWith(x: x, y: y),
+        record: false, persist: false);
   }
 
   /// Corner-handle drag: resize in the element's local frame so rotation
-  /// behaves like a real editor (the opposite corner stays anchored).
+  /// behaves like a real editor. Each corner knows its own signs, so the
+  /// opposite corner stays anchored (top-right drag grows to the right and
+  /// UP, bottom-left to the left and DOWN, ...).
   void _dragResize(DragUpdateDetails d) {
     final base = _dragBase;
     final i = _dragIndex;
@@ -533,33 +587,52 @@ class _EditorScreenState extends State<EditorScreen> {
     final canvas = _canvasSize;
     final short = canvas.width < canvas.height ? canvas.width : canvas.height;
     if (short <= 0) return;
+    final corner = _dragCorner ?? const (1, 1);
     final total = d.localPosition - _dragStartLocal;
     final rotRad = base.rot * math.pi / 180;
     final cos = math.cos(-rotRad), sin = math.sin(-rotRad);
     // Project the gesture vector into element-local axes.
     final localDx = total.dx * cos - total.dy * sin;
     final localDy = total.dx * sin + total.dy * cos;
-    // +x grows width, +y grows height (bottom-right corner semantics).
-    var w = base.w + localDx / short;
-    var h = base.h + localDy / short;
+    var w = base.w + corner.$1 * localDx / short;
+    var h = base.h + corner.$2 * localDy / short;
     if (_snapOn) {
       w = (w / _gridStep).roundToDouble() * _gridStep;
       h = (h / _gridStep).roundToDouble() * _gridStep;
     }
-    _updateElement(i,
-        base.copyWith(w: w.clamp(0.04, 1.4), h: h.clamp(0.04, 1.4)),
-        record: false);
+    w = w.clamp(0.04, 1.4);
+    h = h.clamp(0.04, 1.4);
+    // Keep the opposite corner fixed: the center moves by half the size
+    // change along this corner's local axes, rotated back into the canvas.
+    final dw = (w - base.w) * short;
+    final dh = (h - base.h) * short;
+    final shiftLocal = Offset(corner.$1 * dw / 2, corner.$2 * dh / 2);
+    final shiftCanvasDx =
+        shiftLocal.dx * math.cos(rotRad) - shiftLocal.dy * math.sin(rotRad);
+    final shiftCanvasDy =
+        shiftLocal.dx * math.sin(rotRad) + shiftLocal.dy * math.cos(rotRad);
+    var x = base.x + shiftCanvasDx / canvas.width;
+    var y = base.y + shiftCanvasDy / canvas.height;
+    x = x.clamp(0.02, 0.98);
+    y = y.clamp(0.02, 0.98);
+    _updateElement(i, base.copyWith(x: x, y: y, w: w, h: h),
+        record: false, persist: false);
   }
 
-  /// Top-handle drag: rotate around the center, snapping to 15° steps.
+  /// Top-handle drag: rotate by the pointer's actual angle around the
+  /// element center (angular difference between pointer events), snapping
+  /// to 15° steps — a diagonal swipe can no longer cancel itself out.
   void _dragRotate(DragUpdateDetails d) {
     final base = _dragBase;
     final i = _dragIndex;
     if (base == null || i == null || base.locked) return;
-    // Rotate by the gesture's dominant travel so any swipe direction feels
-    // natural; snapping keeps the common angles exact.
-    final total = d.localPosition - _dragStartLocal;
-    var deg = base.rot + (total.dx + total.dy) * 0.5;
+    final now = _angleFromPivot(d.localPosition);
+    var delta = now - _lastRotateDeg;
+    // Shortest angular step (sweeping over ±180° stays continuous).
+    if (delta > 180) delta -= 360;
+    if (delta < -180) delta += 360;
+    _lastRotateDeg = now;
+    var deg = base.rot + delta;
     if (_snapOn) deg = (deg / 15).roundToDouble() * 15;
     while (deg > 180) {
       deg -= 360;
@@ -567,7 +640,8 @@ class _EditorScreenState extends State<EditorScreen> {
     while (deg < -180) {
       deg += 360;
     }
-    _updateElement(i, base.copyWith(rot: deg), record: false);
+    _updateElement(i, base.copyWith(rot: deg),
+        record: false, persist: false);
   }
 
   // ---- build ---------------------------------------------------------------
@@ -708,8 +782,8 @@ class _EditorScreenState extends State<EditorScreen> {
           if (sel != null)
             _PropsSheet(
               element: sel,
-              onChange: (e) =>
-                  _updateElement(_selIndex!, e, record: false),
+              onChange: (e) => _updateElement(_selIndex!, e,
+                  record: false, persist: false),
               onChangeEnd: (e) => _updateElement(_selIndex!, e),
               onDelete: () => _deleteElement(_selIndex!),
               onDuplicate: () => _duplicateElement(_selIndex!),
@@ -810,13 +884,14 @@ class _EditorScreenState extends State<EditorScreen> {
   List<Widget> _handles(TplElement e) {
     final locked = e.locked;
     const hs = 16.0; // handle size
-    Widget handle(Alignment align, _HandleKind kind, IconData icon) {
+    Widget handle(Alignment align, _HandleKind kind, IconData icon,
+        {(int, int)? corner}) {
       return Align(
         alignment: align,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onPanStart: (d) =>
-              _beginElementDrag(_selIndex!, d.localPosition),
+              _beginElementDrag(_selIndex!, d.localPosition, corner: corner),
           onPanUpdate: (d) {
             switch (kind) {
               case _HandleKind.resize:
@@ -857,8 +932,16 @@ class _EditorScreenState extends State<EditorScreen> {
           ),
         ),
       ),
-      handle(Alignment.topRight, _HandleKind.resize, Icons.open_in_full),
-      handle(Alignment.bottomLeft, _HandleKind.resize, Icons.open_in_full),
+      // Four corner-aware resize handles: each grows toward its own
+      // corner, the opposite corner stays anchored.
+      handle(Alignment.topLeft, _HandleKind.resize, Icons.open_in_full,
+          corner: const (-1, -1)),
+      handle(Alignment.topRight, _HandleKind.resize, Icons.open_in_full,
+          corner: const (1, -1)),
+      handle(Alignment.bottomLeft, _HandleKind.resize, Icons.open_in_full,
+          corner: const (-1, 1)),
+      handle(Alignment.bottomRight, _HandleKind.resize, Icons.open_in_full,
+          corner: const (1, 1)),
       handle(
           Alignment.topCenter, _HandleKind.rotate, Icons.rotate_90_degrees_ccw),
       if (e.locked)
@@ -985,7 +1068,7 @@ class _SelectionToolbar extends StatelessWidget {
   }
 }
 
-class _PropsSheet extends StatelessWidget {
+class _PropsSheet extends StatefulWidget {
   const _PropsSheet({
     required this.element,
     required this.onChange,
@@ -1001,9 +1084,78 @@ class _PropsSheet extends StatelessWidget {
   final VoidCallback onDuplicate;
 
   @override
+  State<_PropsSheet> createState() => _PropsSheetState();
+}
+
+class _PropsSheetState extends State<_PropsSheet> {
+  /// Persistent text controllers: recreating them on every build reset the
+  /// cursor to the end mid-word, making mid-text edits nearly impossible.
+  late final TextEditingController _labelCtl;
+  late final TextEditingController _buttonCtl;
+
+  /// Focus nodes so didUpdateWidget can tell "the user is typing here" from
+  /// "the selection moved to another element" (a controller alone has no
+  /// focus state to ask).
+  final _labelFocus = FocusNode();
+  final _buttonFocus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _labelCtl = TextEditingController(text: widget.element.label);
+    _buttonCtl =
+        TextEditingController(text: widget.element.button.toString());
+  }
+
+  @override
+  void didUpdateWidget(_PropsSheet old) {
+    super.didUpdateWidget(old);
+    // Another element got selected (or this one changed elsewhere): sync
+    // the fields — but never while the user is typing in them.
+    if (!_labelFocus.hasFocus && widget.element.label != _labelCtl.text) {
+      _labelCtl.text = widget.element.label;
+    }
+    if (!_buttonFocus.hasFocus &&
+        widget.element.button.toString() != _buttonCtl.text) {
+      _buttonCtl.text = widget.element.button.toString();
+    }
+  }
+
+  @override
+  void dispose() {
+    _labelCtl.dispose();
+    _buttonCtl.dispose();
+    _labelFocus.dispose();
+    _buttonFocus.dispose();
+    super.dispose();
+  }
+
+  void _labelChanged(String v) {
+    widget.onChange(widget.element.copyWith(label: v));
+  }
+
+  void _labelDone(String v) {
+    widget.onChangeEnd(widget.element.copyWith(label: v));
+  }
+
+  void _buttonChanged(String v) {
+    final b = int.tryParse(v);
+    if (b != null) {
+      widget.onChange(widget.element.copyWith(button: b.clamp(1, 128)));
+    }
+  }
+
+  void _buttonDone(String v) {
+    final b = int.tryParse(v) ?? widget.element.button;
+    _buttonCtl.text = b.clamp(1, 128).toString();
+    widget
+        .onChangeEnd(widget.element.copyWith(button: b.clamp(1, 128)));
+  }
+
+  @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final e = element;
+    final e = widget.element;
     return Container(
       margin: const EdgeInsets.fromLTRB(10, 4, 10, 4),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -1027,13 +1179,13 @@ class _PropsSheet extends StatelessWidget {
               IconButton(
                 icon: const Icon(Icons.copy, size: 15),
                 visualDensity: VisualDensity.compact,
-                onPressed: onDuplicate,
+                onPressed: widget.onDuplicate,
                 tooltip: 'Duplicate',
               ),
               IconButton(
                 icon: const Icon(Icons.delete_outline, size: 16),
                 visualDensity: VisualDensity.compact,
-                onPressed: onDelete,
+                onPressed: widget.onDelete,
                 tooltip: 'Delete',
               ),
             ],
@@ -1041,28 +1193,28 @@ class _PropsSheet extends StatelessWidget {
           Row(
             children: [
               _num('X', e.x, 0.02, 0.98,
-                  (v) => onChange(e.copyWith(x: v)),
-                  (v) => onChangeEnd(e.copyWith(x: v))),
+                  (v) => widget.onChange(e.copyWith(x: v)),
+                  (v) => widget.onChangeEnd(e.copyWith(x: v))),
               const SizedBox(width: 8),
               _num('Y', e.y, 0.02, 0.98,
-                  (v) => onChange(e.copyWith(y: v)),
-                  (v) => onChangeEnd(e.copyWith(y: v))),
+                  (v) => widget.onChange(e.copyWith(y: v)),
+                  (v) => widget.onChangeEnd(e.copyWith(y: v))),
               const SizedBox(width: 8),
               _num('Rot', e.rot, -180, 180,
-                  (v) => onChange(e.copyWith(rot: v)),
-                  (v) => onChangeEnd(e.copyWith(rot: v))),
+                  (v) => widget.onChange(e.copyWith(rot: v)),
+                  (v) => widget.onChangeEnd(e.copyWith(rot: v))),
             ],
           ),
           const SizedBox(height: 2),
           Row(
             children: [
               _num('W', e.w, 0.04, 1.4,
-                  (v) => onChange(e.copyWith(w: v)),
-                  (v) => onChangeEnd(e.copyWith(w: v))),
+                  (v) => widget.onChange(e.copyWith(w: v)),
+                  (v) => widget.onChangeEnd(e.copyWith(w: v))),
               const SizedBox(width: 8),
               _num('H', e.h, 0.04, 1.4,
-                  (v) => onChange(e.copyWith(h: v)),
-                  (v) => onChangeEnd(e.copyWith(h: v))),
+                  (v) => widget.onChange(e.copyWith(h: v)),
+                  (v) => widget.onChangeEnd(e.copyWith(h: v))),
               const SizedBox(width: 8),
               Expanded(
                 child: Row(
@@ -1082,9 +1234,10 @@ class _PropsSheet extends StatelessWidget {
                           max: 1.0,
                           value: e.opacity,
                           activeColor: cs.primary,
-                          onChanged: (v) => onChange(e.copyWith(opacity: v)),
+                          onChanged: (v) =>
+                              widget.onChange(e.copyWith(opacity: v)),
                           onChangeEnd: (v) =>
-                              onChangeEnd(e.copyWith(opacity: v)),
+                              widget.onChangeEnd(e.copyWith(opacity: v)),
                         ),
                       ),
                     ),
@@ -1106,17 +1259,16 @@ class _PropsSheet extends StatelessWidget {
                   child: Text('Label', style: TextStyle(fontSize: 11))),
               Expanded(
                 child: TextField(
-                  controller: TextEditingController(text: e.label)
-                    ..selection =
-                        TextSelection.collapsed(offset: e.label.length),
+                  controller: _labelCtl,
+                  focusNode: _labelFocus,
                   decoration: const InputDecoration(
                       isDense: true,
                       counterText: '',
                       hintText: 'HORN, A, SIG L…'),
                   maxLength: 12,
                   style: const TextStyle(fontSize: 12),
-                  onChanged: (v) => onChange(e.copyWith(label: v)),
-                  onSubmitted: (v) => onChangeEnd(e.copyWith(label: v)),
+                  onChanged: _labelChanged,
+                  onSubmitted: _labelDone,
                 ),
               ),
               const SizedBox(width: 10),
@@ -1126,21 +1278,13 @@ class _PropsSheet extends StatelessWidget {
               SizedBox(
                 width: 56,
                 child: TextField(
-                  controller:
-                      TextEditingController(text: e.button.toString()),
+                  controller: _buttonCtl,
+                  focusNode: _buttonFocus,
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(isDense: true),
                   style: const TextStyle(fontSize: 12),
-                  onChanged: (v) {
-                    final b = int.tryParse(v);
-                    if (b != null) {
-                      onChange(e.copyWith(button: b.clamp(1, 125)));
-                    }
-                  },
-                  onSubmitted: (v) {
-                    final b = int.tryParse(v) ?? e.button;
-                    onChangeEnd(e.copyWith(button: b.clamp(1, 125)));
-                  },
+                  onChanged: _buttonChanged,
+                  onSubmitted: _buttonDone,
                 ),
               ),
             ],
@@ -1154,7 +1298,8 @@ class _PropsSheet extends StatelessWidget {
                   label: const Text('Left', style: TextStyle(fontSize: 11)),
                   selected: e.stickMap == 'left',
                   visualDensity: VisualDensity.compact,
-                  onSelected: (_) => onChangeEnd(e.copyWith(stickMap: 'left')),
+                  onSelected: (_) =>
+                      widget.onChangeEnd(e.copyWith(stickMap: 'left')),
                 ),
                 const SizedBox(width: 6),
                 ChoiceChip(
@@ -1162,7 +1307,7 @@ class _PropsSheet extends StatelessWidget {
                   selected: e.stickMap == 'right',
                   visualDensity: VisualDensity.compact,
                   onSelected: (_) =>
-                      onChangeEnd(e.copyWith(stickMap: 'right')),
+                      widget.onChangeEnd(e.copyWith(stickMap: 'right')),
                 ),
               ],
             ),
@@ -1187,10 +1332,15 @@ class _PropsSheet extends StatelessWidget {
                     selected: e.axis == value,
                     visualDensity: VisualDensity.compact,
                     onSelected: (_) =>
-                        onChangeEnd(e.copyWith(axis: value)),
+                        widget.onChangeEnd(e.copyWith(axis: value)),
                   ),
               ],
             ),
+          _SkinPicker(
+            element: e,
+            onPick: (skin) =>
+                widget.onChangeEnd(e.copyWith(skin: skin)),
+          ),
         ],
       ),
     );
@@ -1238,5 +1388,42 @@ class _PropsSheet extends StatelessWidget {
   static String _fmt(double v) {
     if (v.abs() >= 100) return v.round().toString();
     return v.toStringAsFixed(2);
+  }
+}
+
+/// Per-element skin picker: Auto (the label+button hash) or any of the
+/// kind's registered skins. The choice is stored on the element and
+/// survives saves and template sync.
+class _SkinPicker extends StatelessWidget {
+  const _SkinPicker({required this.element, required this.onPick});
+
+  final TplElement element;
+  final ValueChanged<String> onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    final skins = ElementSkins.skinsFor(element.kind);
+    if (skins.isEmpty) return const SizedBox.shrink();
+    return Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        const Text('Skin', style: TextStyle(fontSize: 11)),
+        ChoiceChip(
+          label: const Text('Auto', style: TextStyle(fontSize: 11)),
+          selected: element.skin.isEmpty,
+          visualDensity: VisualDensity.compact,
+          onSelected: (_) => onPick(''),
+        ),
+        for (var i = 0; i < skins.length; i++)
+          ChoiceChip(
+            label: Text('${i + 1}', style: const TextStyle(fontSize: 11)),
+            selected: element.skin == skins[i],
+            visualDensity: VisualDensity.compact,
+            onSelected: (_) => onPick(skins[i]),
+          ),
+      ],
+    );
   }
 }

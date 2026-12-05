@@ -23,7 +23,6 @@ class TemplatesScreen extends StatefulWidget {
 }
 
 class _TemplatesScreenState extends State<TemplatesScreen> {
-  final List<Template> _received = [];
   StreamSubscription<Map<String, dynamic>>? _sub;
 
   @override
@@ -31,14 +30,10 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
     super.initState();
     final engine = widget.engine;
     if (engine != null) {
-      _sub = engine.templatesFromPhone.listen((raw) {
-        final t = Template.tryParse(raw);
-        if (t == null) return;
-        setState(() {
-          // Same-name template from the same phone replaces its old copy.
-          _received.removeWhere((x) => x.name == t.name);
-          _received.insert(0, t);
-        });
+      // Templates the phone pushes now live in the engine's cache too, so
+      // they survive tab switches; the stream listener just repaints.
+      _sub = engine.templatesFromPhone.listen((_) {
+        if (mounted) setState(() {});
       });
     }
   }
@@ -52,6 +47,8 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final engine = widget.engine;
+    final received = engine?.phoneTemplates ?? const [];
     return ListView(
       padding: const EdgeInsets.all(24),
       children: [
@@ -64,7 +61,7 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
           style: TextStyle(color: Color(0xFF7A8089), fontSize: 12),
         ),
         const SizedBox(height: 16),
-        if (_received.isNotEmpty) ...[
+        if (received.isNotEmpty) ...[
           Row(
             children: [
               Icon(Icons.phonelink_ring, color: cs.primary, size: 18),
@@ -74,12 +71,29 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
             ],
           ),
           const SizedBox(height: 8),
-          for (final t in _received)
-            _TemplateCard(
-              template: t,
-              accent: cs.primary,
-              onRemove: () => setState(() => _received.remove(t)),
-            ),
+          for (final raw in received)
+            () {
+              final t = Template.tryParse(raw);
+              if (t == null) return const SizedBox.shrink();
+              return _TemplateCard(
+                template: t,
+                accent: cs.primary,
+                onRemove: () =>
+                    setState(() => engine?.forgetPhoneTemplate(raw)),
+                onSendToPhone: () {
+                  final ok = engine?.sendTemplateToPhone(raw) ?? false;
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                    content: Text(ok
+                        ? 'Sent "${t.name}" to the phone (saved as '
+                            '"From PC · ${t.name}").'
+                        : 'No phone connected — pair one first (Dashboard '
+                            '→ Phone Controller).'),
+                    behavior: SnackBarBehavior.floating,
+                  ));
+                },
+              );
+            }(),
           const SizedBox(height: 16),
         ],
         Row(
@@ -120,6 +134,7 @@ class _TemplateCard extends StatelessWidget {
     required this.accent,
     this.layoutBase,
     this.onRemove,
+    this.onSendToPhone,
   });
 
   final Template template;
@@ -129,6 +144,9 @@ class _TemplateCard extends StatelessWidget {
   /// for custom templates: their previews keep the plain dark canvas).
   final int? layoutBase;
   final VoidCallback? onRemove;
+
+  /// "Send to phone" (received templates only).
+  final VoidCallback? onSendToPhone;
 
   @override
   Widget build(BuildContext context) {
@@ -195,14 +213,26 @@ class _TemplateCard extends StatelessWidget {
                         ),
                     ],
                   ),
-                  if (onRemove != null) ...[
+                  if (onSendToPhone != null || onRemove != null) ...[
                     const SizedBox(height: 8),
                     Align(
                       alignment: Alignment.centerRight,
-                      child: IconButton(
-                        icon: const Icon(Icons.delete_outline, size: 18),
-                        tooltip: 'Forget this template',
-                        onPressed: onRemove,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (onSendToPhone != null)
+                            IconButton(
+                              icon: const Icon(Icons.send_outlined, size: 18),
+                              tooltip: 'Send back to the phone',
+                              onPressed: onSendToPhone,
+                            ),
+                          if (onRemove != null)
+                            IconButton(
+                              icon: const Icon(Icons.delete_outline, size: 18),
+                              tooltip: 'Forget this template',
+                              onPressed: onRemove,
+                            ),
+                        ],
                       ),
                     ),
                   ],

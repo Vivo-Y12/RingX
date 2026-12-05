@@ -139,6 +139,16 @@ class _Handler(socketserver.StreamRequestHandler):
                     pass
                 return
             link._client_sock = self.request
+        # Pairing: the first frame must be a hello carrying the current
+        # token (it rides the QR / discovery URL). Anything else is closed
+        # with 4001 — the same rule the UDP channel applies to datagrams.
+        self.request.settimeout(5)
+        try:
+            self._await_hello()
+        except (OSError, ConnectionError):
+            self._ws_cleanup()
+            return
+        self.request.settimeout(180)
         link.connected = True
         link.events.put(("connect", None))
         # Tell UDP-capable phones about the fast input channel; every other
@@ -151,6 +161,50 @@ class _Handler(socketserver.StreamRequestHandler):
         finally:
             self._ws_cleanup()
 
+    def _await_hello(self):
+        """Blocks until a hello frame with the right pairing token lands
+        (or the 5 s deadline closes the session)."""
+        link = self.server.link
+        while True:
+            b1, b2 = self._read_exact(2)
+            fin, opcode = b1 & 0x80, b1 & 0x0F
+            masked, ln = b2 & 0x80, b2 & 0x7F
+            if ln == 126:
+                ln = struct.unpack(">H", self._read_exact(2))[0]
+            elif ln == 127:
+                ln = struct.unpack(">Q", self._read_exact(8))[0]
+            if ln > MAX_PAYLOAD:
+                _send_close(self.request, 1009)
+                raise ConnectionError("oversized hello")
+            if not masked:
+                _send_close(self.request, 1002)
+                raise ConnectionError("unmasked hello")
+            mask = self._read_exact(4)
+            payload = bytearray(self._read_exact(ln)) if ln else bytearray()
+            for i in range(ln):
+                payload[i] ^= mask[i & 3]
+            if opcode == 0x8:
+                try:
+                    _send_close(self.request, 1000)
+                except OSError:
+                    pass
+                raise ConnectionError("closed before hello")
+            if opcode in (0x9, 0xA, 0x0, 0x2):
+                continue  # ping/pong/continuation/binary before hello: skip
+            try:
+                msg = json.loads(bytes(payload).decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                continue
+            if (isinstance(msg, dict) and msg.get("t") == "hello"
+                    and msg.get("tk") == link._token):
+                self._hello_name = str(msg.get("name", "Phone"))[:40]
+                return
+            try:
+                _send_close(self.request, 4001)
+            except OSError:
+                pass
+            raise ConnectionError("wrong pairing code")
+
     def _ws_cleanup(self):
         link = self.server.link
         with link._client_lock:
@@ -158,6 +212,10 @@ class _Handler(socketserver.StreamRequestHandler):
                 link._client_sock = None
                 link.connected = False
                 link.events.put(("disconnect", None))
+        # Stale UDP frames from this session must stop counting too (parity
+        # with the receiver app's detach).
+        with link._udp_token_lock:
+            link._udp_token = ""
         try:
             self.request.shutdown(socket.SHUT_RDWR)
         except OSError:
@@ -273,6 +331,9 @@ class PhoneLink:
         self._udp_stop = threading.Event()
         self._udp_token = ""
         self._udp_token_lock = threading.Lock()
+        # Pairing token for this server run: rides the QR/discovery URL and
+        # the served controller page; phones must echo it in hello.
+        self._token = ""
         # "Find PC" discovery responder state.
         self._disc_sock = None
         self._disc_thread = None
@@ -298,6 +359,7 @@ class PhoneLink:
         server.link = self
         self._server = server
         self.port = server.server_address[1]
+        self._token = secrets.token_hex(8)
         self.running = True
         threading.Thread(target=server.serve_forever, daemon=True,
                          name="ringx-phone-link").start()
@@ -484,10 +546,18 @@ class PhoneLink:
             except OSError:
                 self._page = (b"<!doctype html><meta charset=utf-8>"
                               b"<body>phone page (phone.html) missing")
-        return self._page
+        page = self._page
+        if page and self._token:
+            # Swap the placeholder for the live pairing token so the
+            # browser page can authenticate like the app does.
+            page = page.replace(b"__RINGX_TOKEN__",
+                                self._token.encode("ascii"))
+        return page
 
     def urls(self):
-        """http://ip:port candidates for every local IPv4 address."""
+        """http://ip:port/?tk=… candidates for every local IPv4 address
+        (the browser page authenticates with the token; scanning the QR
+        does the same for the app)."""
         ips = set()
         try:
             for info in socket.getaddrinfo(socket.gethostname(), None,
@@ -497,8 +567,11 @@ class PhoneLink:
             pass
         ips.discard("127.0.0.1")
         if not ips:
-            return [f"http://127.0.0.1:{self.port}"] if self.port else []
-        return sorted(f"http://{ip}:{self.port}" for ip in ips)
+            if not self.port:
+                return []
+            return [f"http://127.0.0.1:{self.port}/?tk={self._token}"]
+        return sorted(f"http://{ip}:{self.port}/?tk={self._token}"
+                      for ip in ips)
 
     def status_text(self):
         if not self.running:

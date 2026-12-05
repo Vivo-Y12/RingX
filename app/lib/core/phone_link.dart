@@ -157,7 +157,7 @@ class PhoneLink {
     phoneName = 'Phone';
     try {
       await http?.close(force: true);
-    } on SocketException {
+    } on SocketException catch (_) {
       // port already gone
     }
   }

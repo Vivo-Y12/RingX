@@ -80,10 +80,22 @@ class ElementSkins {
     return _decoded[key] = base64Decode(payload);
   }
 
-  /// Skin key for one element: its kind's group, the variant picked by a
-  /// stable hash of label + button, so the same control always shows the
-  /// same skin while sibling controls spread across the variants.
+  /// The skin pool a kind picks from (the editor's skin selector offers
+  /// exactly these keys).
+  static List<String> skinsFor(ElKind kind) =>
+      List.unmodifiable(_skinGroups[kind] ?? const <String>[]);
+
+  /// Skin key for one element: a manual choice (TplElement.skin) always
+  /// wins when it names a real skin; otherwise the kind's group picks a
+  /// variant by a stable hash of label + button, so the same control always
+  /// shows the same skin while sibling controls spread across the variants.
   static String? skinFor(TplElement e) {
+    if (e.skin.isNotEmpty) {
+      if (_skinWebp.containsKey(e.skin) || kLayoutWebp.containsKey(e.skin)) {
+        return e.skin;
+      }
+      return null; // unknown key: no skin, not a wrong photo
+    }
     final group = _skinGroups[e.kind];
     if (group == null || group.isEmpty) return null;
     var h = e.button;

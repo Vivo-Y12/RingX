@@ -105,5 +105,6 @@ class EditorHistory {
       a.label == b.label &&
       a.button == b.button &&
       a.stickMap == b.stickMap &&
-      a.axis == b.axis;
+      a.axis == b.axis &&
+      a.skin == b.skin;
 }

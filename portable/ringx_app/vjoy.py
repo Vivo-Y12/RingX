@@ -42,6 +42,7 @@ class Vjoy:
 
     def __init__(self, lib):
         self._lib = lib
+        self._range_cache = {}   # (device_id, usage) -> (min, max)
         self.enabled = bool(lib.vJoyEnabled())
         if self.enabled:
             self.version = int(lib.GetvJoyVersion())
@@ -97,7 +98,13 @@ class Vjoy:
                                                              usage))
 
     def axis_range(self, device_id, usage):
-        """Logical axis range as (min, max); (0x1, 0x8000) if query fails."""
+        """Logical axis range as (min, max); (0x1, 0x8000) if query fails.
+        Cached per (device_id, usage): ranges cannot change while the
+        device is acquired, and the tick writes several axes per cycle."""
+        key = (device_id, usage)
+        cached = self._range_cache.get(key)
+        if cached is not None:
+            return cached
         out = ctypes.c_long()
         fn_min = self._fn("GetVJDAxisMin", ctypes.c_int,
                           [ctypes.c_uint, ctypes.c_uint,
@@ -108,7 +115,9 @@ class Vjoy:
         if fn_min(device_id, usage, ctypes.byref(out)) and 0 <= out.value:
             lo = out.value
             if fn_max(device_id, usage, ctypes.byref(out)) and out.value > lo:
+                self._range_cache[key] = (lo, out.value)
                 return lo, out.value
+        self._range_cache[key] = (0x1, 0x8000)
         return 0x1, 0x8000
 
     def set_axis(self, value, device_id, usage):

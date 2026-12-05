@@ -180,7 +180,10 @@ class ProfileStore {
     final appData = Platform.environment['APPDATA'] ??
         Platform.environment['HOME'] ??
         Directory.systemTemp.path;
-    final dir = Directory('$appData\\Ringx');
+    // Platform separators so the path is correct wherever the app runs
+    // (the old hard-coded '\' broke on non-Windows test runs).
+    final dir = Directory(
+        '$appData${Platform.pathSeparator}Ringx');
     try {
       dir.createSync(recursive: true);
     } on FileSystemException {
@@ -189,10 +192,13 @@ class ProfileStore {
     return dir;
   }
 
+  late final String _profilePath =
+      '${_dir.path}${Platform.pathSeparator}default-profile.json';
+
   /// Loads the saved profile, or defaults when missing/corrupt.
   /// Returns the profile plus a human-readable error when load failed.
   (Profile, String?) load() {
-    final file = File('${_dir.path}\\default-profile.json');
+    final file = File(_profilePath);
     if (!file.existsSync()) return (Profile.defaults(), null);
     try {
       final json = jsonDecode(file.readAsStringSync());
@@ -209,7 +215,7 @@ class ProfileStore {
 
   /// Writes the profile atomically (temp file + rename).
   (bool, String?) save(Profile profile) {
-    final file = _file ??= File('${_dir.path}\\default-profile.json');
+    final file = _file ??= File(_profilePath);
     final tmp = File('${file.path}.tmp');
     try {
       tmp.writeAsStringSync(

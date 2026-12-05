@@ -23,10 +23,11 @@ behavior across all of them:
 
 The phone app pairs with any edition — receiver or portable — by **scanning
 the QR code** on the PC (or "Find PC" UDP discovery on the LAN, or typing
-the address), then
+the address plus its pairing code), then
 drives it over a **fast local UDP input channel** (fire-and-forget state
 frames at 100 Hz with instant button edges; a low-rate WebSocket keepalive
-stays as the fallback, and the whole handshake needs no port forwarding). A
+stays as the fallback, and the whole handshake needs no port forwarding).
+Both channels are pairing-token authenticated. A
 plain **browser controller page** is also served by the receiver at the same
 address — so any phone works, with or without the APK (the browser uses the
 WebSocket path).
@@ -50,12 +51,35 @@ Artifacts expire after 90 days — just re-run the workflow to refresh them.
 ## Pairing a phone (60 seconds)
 
 1. Start RingX on the PC (receiver or portable edition).
-2. **Dashboard → Phone Controller** shows a big QR with `ws://<pc-ip>:<port>`.
+2. **Dashboard → Phone Controller** shows a big QR with
+   `ws://<pc-ip>:<port>/?tk=…` plus the **pairing code** under it.
 3. On the phone: install the APK → **Scan the PC QR code** → connected.
    - No APK? Open the same address in the phone browser — the touch
-     controller page loads itself.
+     controller page loads itself (already paired; a saved page asks for
+     the pairing code once).
+   - Typing the address by hand? Type the pairing code too — it is the
+     `tk=` part of the URL, shown under the QR. Pairing stops any other
+     device on the Wi-Fi from driving your car.
 4. Drive: touch wheel + pedals, or tilt steering; the circular button toggles
-   mapping, pages switch layouts, the menu edits everything live.
+     mapping, pages switch layouts, the menu edits everything live.
+
+### Moving pedals, buttons — changing the layout
+
+Everything on the phone screen is a freely arranged element:
+
+- **Menu (⋮) → Edit layout** opens the editor on the phone itself.
+- **Tap** an element to select it; **drag** to move; the **corner handles**
+  resize (opposite corner stays put); the **top handle** rotates.
+- The **bottom palette** adds new elements (wheel, pedals, buttons, sticks,
+  PRND, paddles, d-pad, toggles, rockers, faders); the **property sheet**
+  sets position, size, rotation, opacity, label, button number, stick side,
+  fader axis and per-element skin.
+- **Undo/redo** covers every change; pages and templates get their own menu
+  (top-right checklist icon): add / rename / delete pages, rename /
+  duplicate / reset / export / import templates.
+
+The controller shows a one-time tip pointing at this menu the first time it
+connects.
 
 ## One-time setup (PC side)
 
@@ -65,6 +89,10 @@ Artifacts expire after 90 days — just re-run the workflow to refresh them.
 | Driver | [vJoy 2.1.9+](https://github.com/jshafer817/vJoy/releases) — bundled inside the `RingX-setup-windows` installer; otherwise download and run it once, then reboot |
 | Optional | [ViGEmBus 1.22](https://github.com/nefarius/ViGEmBus) — only for **Xbox 360 controller emulation** (Settings → "Xbox 360 controller emulation"); also bundled in the installer |
 | vJoy device | Device 1 with X/Y/Z axes (the default) |
+
+Installed the driver *after* starting RingX? **Settings → Driver diagnostics
+→ Re-scan drivers** picks it up — no app restart needed. The same panel
+shows the detected interface version and whether the DLL and driver match.
 
 RingX picks the axis each game expects: steering → X (fallback RX), throttle →
 Y (fallback RY/SL0), brake → Z (fallback RZ/SL1), and shows what it resolved
@@ -114,7 +142,7 @@ The dashboard should say **"vJoy device 1 acquired"** and **"keyboard hook
 active"**. To connect your phone: enable the phone controller in the
 Settings tab, scan the QR code, drive.
 
-Self-check: `python tests\test_ringx.py` — 109 checks, runs on any OS with
+Self-check: `python tests\test_ringx.py` — 115 checks, runs on any OS with
 plain Python 3. The app's Dart tests run with `cd app && flutter test`.
 
 ## Features
@@ -138,13 +166,19 @@ plain Python 3. The app's Dart tests run with `cd app && flutter test`.
 - **Xbox 360 controller emulation** — alongside vJoy, the receiver can
   emulate a real Xbox 360 pad through ViGEm (Settings toggle; the ViGEmBus
   driver is offered by the installer). Games that only see XInput pads work
-  out of the box; steering → left stick, throttle/brake → triggers.
+  out of the box; steering → left stick, throttle/brake → triggers. RingX
+  buttons 1–15 follow the XInput face set (d-pad clockwise 1–4, START/VIEW
+  5/6, L3/R3 7/8, LB/RB 9/10, GUIDE 11, A/B/X/Y 12–15 — see
+  `app/lib/core/button_ids.dart`), so the Gamepad layout lines up 1:1.
+  Numbers 16–128 have no X360 equivalent: they stay vJoy-only (the Racing
+  and Truck layouts keep their historical vJoy numbers there).
 - **Custom axes** — every fader can drive `ax1`–`ax4` instead of throttle or
   brake. The receiver maps them onto the vJoy axes the pedals left free
   (Rx/Ry/Rz/Slider0 on a standard 8-axis device), and `ax1`/`ax2` also drive
   the Xbox 360 right thumbstick. The values ride the state frames as an
-  optional `ax` array, so older receivers and the browser page keep working
-  unchanged.
+  optional `ax` array, so older receivers keep working unchanged. *(APK
+  only: the browser page has no custom-axis faders — it sends plain
+  throttle/brake only.)*
 - **Truck switch panel** — the built-in Truck layout ships a full second
   page: AWD, 4x4, center/front/rear diff locks, cruise control, traction
   control, hill start assist, lift axle, ignition, high beams, fog lights,
@@ -196,7 +230,7 @@ RingX/
 ├── portable/            Python portable edition (stdlib only)
 │   ├── ringx_app/       engine, shaper, hook, ws server + discovery,
 │   │                    QR pairing code, phone.html
-│   └── tests/           109-check self-test suite
+│   └── tests/           115-check self-test suite
 ├── installer/           RingX.iss — Inno Setup installer script
 └── .github/workflows/   CI: tests + Windows installer + Android APK
 ```
