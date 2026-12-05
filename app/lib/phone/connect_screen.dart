@@ -283,7 +283,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
             child: Text(
               phoneSession.connecting
                   ? 'Connecting…'
-                  : 'RingX Controller 0.4.1 — free, offline, no account',
+                  : 'RingX Controller 0.5.0 — free, offline, no account',
               style: const TextStyle(color: Color(0xFF7A8089), fontSize: 11),
             ),
           ),
