@@ -149,12 +149,14 @@ void main() {
     });
 
     test('element caps: max pages, max elements per page', () {
+      // Build over the caps (16 pages × 96 elements) so both truncations
+      // actually fire; at exactly the cap nothing would be clamped.
       final pages = [
         for (var i = 0; i < 20; i++)
           {
             'name': 'p$i',
             'elements': [
-              for (var j = 0; j < 80; j++) {'kind': 'button'},
+              for (var j = 0; j < 120; j++) {'kind': 'button'},
             ],
           },
       ];

@@ -387,7 +387,11 @@ class Template {
   /// d-pad clockwise 1..4, START/VIEW 5/6, L3/R3 7/8, LB/RB 9/10, A/B/X/Y
   /// 12..15. L2/R2 have no X360 button (the analog triggers already carry
   /// them), so they ride free vJoy-only numbers 16/17.
-  static Template gamepad() => const Template(
+  ///
+  /// Not a const constructor call: the button numbers read the [Btn] enum's
+  /// fields, and enum getters are not constant expressions — this builds
+  /// once at template-list construction, which is plenty.
+  static Template gamepad() => Template(
         name: 'Gamepad',
         pages: [
           TplPage(

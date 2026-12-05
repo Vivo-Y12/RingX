@@ -14,7 +14,11 @@ import 'button_ids.dart';
 /// single face-set table in [Btn] (bits from XUSB_GAMEPAD_* in xinput.h /
 /// ViGEm Common.h). Numbers above 15 never appear here: X360 carries the
 /// 15 face buttons only, everything else is vJoy-only by design.
-const Map<int, int> x360ButtonBits = <int, int>{
+///
+/// A plain final map, not const: the entries come from the [Btn] enum's
+/// fields, and enum getters are not constant expressions in Dart. The
+/// value is fixed at first use, which is all the hot path needs.
+final Map<int, int> x360ButtonBits = <int, int>{
   for (final b in Btn.values)
     if (b.xusbBit != null) b.id: b.xusbBit!,
 };
