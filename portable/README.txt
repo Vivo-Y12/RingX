@@ -1,4 +1,4 @@
-Ringx 0.4.1 — Keyboard + Phone Racing Controller (Portable Edition)
+Ringx 0.5.0 — Keyboard + Phone Racing Controller (Portable Edition)
 ====================================================================
 
 Turns your keyboard — or your PHONE over Wi-Fi — into a smooth analog game
