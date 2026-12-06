@@ -159,11 +159,13 @@ class _MappingScreenState extends State<MappingScreen> {
               if (act == Act.button) ...[
                 const SizedBox(height: 12),
                 DropdownButtonFormField<int>(
-                  initialValue: button < 1 ? 1 : (button > 32 ? 32 : button),
+                  // Same 1..128 space as the engine and the phone layouts
+                  // (issue #3 (ii)9).
+                  initialValue: button < 1 ? 1 : (button > 128 ? 128 : button),
                   decoration:
                       const InputDecoration(labelText: 'Button number'),
                   items: [
-                    for (var n = 1; n <= 32; n++)
+                    for (var n = 1; n <= 128; n++)
                       DropdownMenuItem(value: n, child: Text('Button $n')),
                   ],
                   onChanged: (n) => setDialog(() => button = n!),

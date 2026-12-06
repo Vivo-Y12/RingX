@@ -205,7 +205,11 @@ class TplElement {
   static TplElement fromJson(Map<String, dynamic> json) {
     final kind = ElKind.values
         .firstWhere((k) => k.name == json['kind'], orElse: () => ElKind.button);
-    var label = (json['label'] ?? '') as String;
+    // A non-string label (hand-edited or hostile JSON) reads as empty —
+    // a bare cast would throw and take the whole load down with it
+    // (issue #3 (iii)1).
+    final rawLabel = json['label'];
+    var label = rawLabel is String ? rawLabel : '';
     if (label.length > 12) label = label.substring(0, 12);
     final stick = json['stick'] == 'right' ? 'right' : 'left';
     final ax = json['axis'];
@@ -320,6 +324,11 @@ class Template {
   // ---- Built-in layouts ----------------------------------------------------
 
   /// Full racing layout: wheel + pedals, PRND, paddles, horn/e-brake buttons.
+  ///
+  /// Every driving control sits above 15: X360 carries 1..15 only, so a
+  /// HORN on button 1 reached the Xbox output as "d-pad up" (issue #3
+  /// (i)1). Saved templates from before the renumber keep their old
+  /// numbers — the migration note lives in phone_app.dart.
   static Template racing() => const Template(
         name: 'Racing',
         pages: [
@@ -332,21 +341,21 @@ class Template {
               TplElement(
                   kind: ElKind.pedalBrake, x: 0.87, y: 0.74, w: 0.17, h: 0.27),
               TplElement(
-                  kind: ElKind.prnd, x: 0.14, y: 0.14, w: 0.40, h: 0.13, button: 9),
+                  kind: ElKind.prnd, x: 0.14, y: 0.14, w: 0.40, h: 0.13, button: 23),
               TplElement(
-                  kind: ElKind.shift, x: 0.60, y: 0.40, w: 0.26, h: 0.24, button: 13),
+                  kind: ElKind.shift, x: 0.60, y: 0.40, w: 0.26, h: 0.24, button: 27),
               TplElement(
                   kind: ElKind.button,
                   x: 0.14, y: 0.42, w: 0.13, h: 0.13,
-                  label: 'HORN', button: 1),
+                  label: 'HORN', button: 16),
               TplElement(
                   kind: ElKind.button,
                   x: 0.14, y: 0.72, w: 0.13, h: 0.13,
-                  label: 'E-BRK', button: 2),
+                  label: 'E-BRK', button: 17),
               TplElement(
                   kind: ElKind.button,
                   x: 0.60, y: 0.86, w: 0.12, h: 0.12,
-                  label: 'CAM', button: 6),
+                  label: 'CAM', button: 21),
             ],
           ),
           TplPage(
@@ -360,23 +369,23 @@ class Template {
               TplElement(
                   kind: ElKind.button,
                   x: 0.57, y: 0.16, w: 0.12, h: 0.12,
-                  label: 'SIG L', button: 3),
+                  label: 'SIG L', button: 18),
               TplElement(
                   kind: ElKind.button,
                   x: 0.57, y: 0.38, w: 0.12, h: 0.12,
-                  label: 'SIG R', button: 4),
+                  label: 'SIG R', button: 19),
               TplElement(
                   kind: ElKind.button,
                   x: 0.57, y: 0.60, w: 0.12, h: 0.12,
-                  label: 'LIGHT', button: 5),
+                  label: 'LIGHT', button: 20),
               TplElement(
                   kind: ElKind.button,
                   x: 0.57, y: 0.82, w: 0.12, h: 0.12,
-                  label: 'CAM', button: 6),
+                  label: 'CAM', button: 21),
               TplElement(
                   kind: ElKind.toggle,
                   x: 0.12, y: 0.50, w: 0.24, h: 0.15,
-                  label: 'WIPER', button: 7),
+                  label: 'WIPER', button: 22),
             ],
           ),
         ],
@@ -463,7 +472,9 @@ class Template {
 
   /// Truck layout: wheel + pedals + PRND + paddles + range/splitter rockers
   /// on the Cabin page, and the full switch panel (drivetrain, driving aids,
-  /// lights) on the Switches page.
+  /// lights) on the Switches page. Cabin's driving controls (PRND, LIGHT,
+  /// WIPER, HAZRD, RANGE) sit above 15 like the switch panel — nothing on
+  /// the Xbox face set, everything on its own vJoy number (issue #3 (i)1).
   static Template truck() => const Template(
         name: 'Truck',
         pages: [
@@ -476,10 +487,10 @@ class Template {
               TplElement(
                   kind: ElKind.pedalBrake, x: 0.88, y: 0.72, w: 0.15, h: 0.25),
               TplElement(
-                  kind: ElKind.prnd, x: 0.13, y: 0.12, w: 0.38, h: 0.12, button: 9),
+                  kind: ElKind.prnd, x: 0.13, y: 0.12, w: 0.38, h: 0.12, button: 40),
               TplElement(
                   kind: ElKind.rocker, x: 0.34, y: 0.12, w: 0.16, h: 0.16,
-                  label: 'RANGE', button: 15),
+                  label: 'RANGE', button: 35),
               TplElement(
                   kind: ElKind.rocker, x: 0.47, y: 0.12, w: 0.16, h: 0.16,
                   rot: 90, label: 'SPLIT', button: 17),
@@ -487,19 +498,19 @@ class Template {
                   kind: ElKind.slider, x: 0.66, y: 0.12, w: 0.26, h: 0.08,
                   label: 'RET', axis: 'brake'),
               TplElement(
-                  kind: ElKind.shift, x: 0.60, y: 0.44, w: 0.24, h: 0.22, button: 13),
+                  kind: ElKind.shift, x: 0.60, y: 0.44, w: 0.24, h: 0.22, button: 27),
               TplElement(
                   kind: ElKind.toggle,
                   x: 0.13, y: 0.44, w: 0.22, h: 0.14,
-                  label: 'LIGHT', button: 3),
+                  label: 'LIGHT', button: 37),
               TplElement(
                   kind: ElKind.toggle,
                   x: 0.13, y: 0.68, w: 0.22, h: 0.14,
-                  label: 'WIPER', button: 7),
+                  label: 'WIPER', button: 38),
               TplElement(
                   kind: ElKind.button,
                   x: 0.60, y: 0.80, w: 0.12, h: 0.12,
-                  label: 'HAZRD', button: 8),
+                  label: 'HAZRD', button: 39),
             ],
           ),
           TplPage(

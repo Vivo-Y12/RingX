@@ -23,8 +23,11 @@ class HomeScreen extends StatelessWidget {
         final axes = engine.axisUsages;
         final x360 = engine.profile.x360Enabled;
         final aux = engine.auxOut;
+        // Live as soon as ANY of the four axes has a fader on the phone's
+        // current page — a layout whose ax2/ax3/ax4 fader sits at 0% still
+        // reads as active (issue #3 (ii)5).
         final auxLive =
-            aux.any((v) => v > 0.002) || engine.auxActive(0);
+            aux.any((v) => v > 0.002) || [0, 1, 2, 3].any(engine.auxActive);
         return ListView(
           padding: const EdgeInsets.all(24),
           children: [

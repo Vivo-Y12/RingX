@@ -21,7 +21,7 @@ env:
 
 jobs:
   tests:
-    name: Portable test suite (115 checks)
+    name: Portable test suite (119 checks)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

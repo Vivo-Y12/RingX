@@ -92,6 +92,14 @@ class Engine:
         self.profile = profile
         if profile.device_id != old.device_id:
             self._apply_device()
+        # A port or enable change needs a new server, same as the receiver
+        # app: restart the link so the new port answers without a restart.
+        if (profile.phone_port != old.phone_port
+                or profile.phone_enabled != old.phone_enabled):
+            if self.phone_link is not None:
+                self.phone_link.stop()
+                if profile.phone_enabled:
+                    self.phone_link.start(profile.phone_port)
         self._reset_outputs()
         return self.store.save(profile)
 
@@ -194,6 +202,13 @@ class Engine:
             self._push_stat()
         elif kind == "disconnect":
             self.phone_connected = False
+            # Same instant-reset rule as the receiver app: analog values and
+            # freshness drop now, not after the stale window lapses.
+            self._phone["fresh_until"] = 0.0
+            self._phone["steer"] = 0.0
+            self._phone["throttle"] = 0.0
+            self._phone["brake"] = 0.0
+            self._phone["aux"] = [0.0, 0.0, 0.0, 0.0]
             self._release_phone_buttons()
 
     def _apply_phone_state(self, msg):

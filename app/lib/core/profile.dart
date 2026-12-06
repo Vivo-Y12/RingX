@@ -125,9 +125,13 @@ class Profile {
   static Profile fromJson(Map<String, dynamic> json) {
     final rawBindings = json['bindings'];
     final rawAxes = json['axes'];
-    final rawName = json['name'] as String? ?? 'Default Racing';
+    // Type-checked, never cast: a hand-edited profile (name as a number,
+    // axes as strings) must load with defaults, not crash the startup
+    // path (issue #3 (iii)2).
+    final rawName = json['name'] is String ? json['name'] as String : '';
+    final name = rawName.isEmpty ? 'Default Racing' : rawName;
     return Profile(
-      name: rawName.length > 40 ? rawName.substring(0, 40) : rawName,
+      name: name.length > 40 ? name.substring(0, 40) : name,
       deviceId: _clampInt(json['deviceId'], 1, 16, 1),
       tickMs: _clampInt(json['tickMs'], 5, 50, 10),
       toggleVk: _clampInt(json['toggleVk'], 0x01, 0xFE, 0x77),
@@ -139,15 +143,9 @@ class Profile {
           ? json['x360Enabled'] as bool
           : false,
       axes: {
-        AxisId.steer: rawAxes is Map
-            ? AxisConfig.fromJson(rawAxes['steer'] ?? const {})
-            : const AxisConfig(attackMs: 350, decayMs: 180),
-        AxisId.throttle: rawAxes is Map
-            ? AxisConfig.fromJson(rawAxes['throttle'] ?? const {})
-            : const AxisConfig(attackMs: 250, decayMs: 120),
-        AxisId.brake: rawAxes is Map
-            ? AxisConfig.fromJson(rawAxes['brake'] ?? const {})
-            : const AxisConfig(attackMs: 150, decayMs: 90),
+        AxisId.steer: _axisCfg(rawAxes, 'steer', 350, 180),
+        AxisId.throttle: _axisCfg(rawAxes, 'throttle', 250, 120),
+        AxisId.brake: _axisCfg(rawAxes, 'brake', 150, 90),
       },
       bindings: rawBindings is List
           ? [
@@ -156,6 +154,17 @@ class Profile {
             ]
           : const [],
     );
+  }
+
+  /// One axis from the saved profile's `axes` object: defaults when the
+  /// object itself is missing/malformed or the entry is not an object —
+  /// a hand-edited profile loads with defaults instead of throwing
+  /// (issue #3 (iii)2).
+  static AxisConfig _axisCfg(dynamic rawAxes, String key, int atk, int dec) {
+    if (rawAxes is! Map || rawAxes[key] is! Map) {
+      return AxisConfig(attackMs: atk, decayMs: dec);
+    }
+    return AxisConfig.fromJson(Map<String, dynamic>.from(rawAxes[key]));
   }
 
   /// Sensible racing defaults: WASD steering/pedals, Space as button 1.
@@ -210,6 +219,10 @@ class ProfileStore {
       return (Profile.defaults(), 'Profile file is corrupt: ${e.message}');
     } on FileSystemException catch (e) {
       return (Profile.defaults(), 'Profile file unreadable: ${e.message}');
+    } on TypeError catch (e) {
+      // A field with an unexpected type (hand-edited JSON, hostile sync):
+      // defaults beat not starting at all (issue #3 (iii)2).
+      return (Profile.defaults(), 'Profile file had bad values: $e');
     }
   }
 

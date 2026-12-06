@@ -80,18 +80,7 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
                 accent: cs.primary,
                 onRemove: () =>
                     setState(() => engine?.forgetPhoneTemplate(raw)),
-                onSendToPhone: () {
-                  final ok = engine?.sendTemplateToPhone(raw) ?? false;
-                  if (!context.mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                    content: Text(ok
-                        ? 'Sent "${t.name}" to the phone (saved as '
-                            '"From PC · ${t.name}").'
-                        : 'No phone connected — pair one first (Dashboard '
-                            '→ Phone Controller).'),
-                    behavior: SnackBarBehavior.floating,
-                  ));
-                },
+                onSendToPhone: () => _sendToPhone(raw, t.name),
               );
             }(),
           const SizedBox(height: 16),
@@ -110,6 +99,19 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
     );
   }
 
+  /// Shared push-to-phone action for received and factory cards alike.
+  void _sendToPhone(Map<String, dynamic> raw, String name) {
+    final ok = widget.engine?.sendTemplateToPhone(raw) ?? false;
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok
+          ? 'Sent "$name" to the phone (saved as "From PC · $name").'
+          : 'No phone connected — pair one first (Dashboard '
+              '→ Phone Controller).'),
+      behavior: SnackBarBehavior.floating,
+    ));
+  }
+
   /// Factory cards, each page preview mapped onto its built-in layout art
   /// slot (racing Drive, racing Extras, gamepad Pad, truck Cabin, lite
   /// Drive, in that order).
@@ -121,6 +123,9 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
         template: t,
         accent: accent,
         layoutBase: slot,
+        // Factory layouts can be pushed to the phone too — the button is
+        // no longer received-template-only (issue #3 (ii)10).
+        onSendToPhone: () => _sendToPhone(t.toJson(), t.name),
       ));
       slot += t.pages.length;
     }

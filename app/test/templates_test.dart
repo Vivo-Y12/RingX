@@ -402,5 +402,34 @@ void main() {
         }
       }
     });
+
+    test('racing/truck driving buttons stay off the X360 face set (i)1', () {
+      // Kinds that actually emit their `button` number; wheel/pedals/faders
+      // never do (their default 1 is inert).
+      const emitsButtons = {
+        ElKind.button,
+        ElKind.prnd,
+        ElKind.shift,
+        ElKind.dpad,
+        ElKind.toggle,
+        ElKind.rocker,
+      };
+      for (final t in [Template.racing(), Template.truck(), Template.lite()]) {
+        for (final p in t.pages) {
+          for (final e in p.elements.where(emitsButtons.contains)) {
+            expect(e.button, greaterThan(15),
+                reason: '${t.name}/${p.name} "${e.label}" rides button '
+                    '${e.button}, which an X360 pad would translate into a '
+                    'random face-set input');
+          }
+        }
+      }
+    });
+
+    test('non-string label reads as empty instead of throwing (iii)1', () {
+      final e = TplElement.fromJson(
+          {'kind': 'button', 'x': 0.5, 'y': 0.5, 'label': 42});
+      expect(e.label, '');
+    });
   });
 }

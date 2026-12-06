@@ -316,7 +316,11 @@
       var d = null; try { d = JSON.parse(m.data); } catch (e) { return; }
       if (d && d.t === "stat") setMap(d.enabled);
     };
-    ws.onclose = function () { dot(false); retry(); };
+    ws.onclose = function (e) {
+      dot(false);
+      if (e && e.code === 4001) { rejected(); return; }
+      retry();
+    };
     ws.onerror = function () { try { ws.close(); } catch (e) {} };
   }
   function retry() {
@@ -332,6 +336,21 @@
     var p = f.querySelector("p");
     if (retries >= 3) p.innerHTML = "Could not reach the PC.<br>Check " +
         "both are on the same Wi-Fi, then enter the address again:";
+  }
+  // 4001 = wrong or stale pairing code (a remembered code from an older
+  // receiver run). Retrying cannot fix that — forget the saved code and
+  // ask for the current one instead of looping the rejection forever
+  // (issue #3 (i)3, (ii)7).
+  function rejected() {
+    TOKEN = "";
+    try { localStorage.removeItem("ringxToken"); } catch (e) {}
+    wsUrl = null;
+    retries = 0;
+    var f = document.getElementById("form");
+    f.classList.add("show");
+    var p = f.querySelector("p");
+    p.innerHTML = "Pairing code wrong or changed.<br>" +
+        "Enter the code shown under the PC's QR:";
   }
   function dot(ok) {
     document.getElementById("dot").classList.toggle("ok", !!ok);

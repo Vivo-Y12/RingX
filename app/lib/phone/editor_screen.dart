@@ -47,11 +47,16 @@ class _EditorScreenState extends State<EditorScreen> {
   Offset _dragStartLocal = Offset.zero; // gesture start in canvas space
   Size _canvasSize = Size.zero;
 
+  /// The canvas Stack's key: drag coordinates are read in this FIXED frame
+  /// (via globalPosition), never inside the moving/rotating child whose
+  /// local frame shifts under the finger mid-gesture (issue #3 (ii)1).
+  final GlobalKey _canvasKey = GlobalKey();
+
   // Resize/rotate state: which corner handle drives the drag and, for
   // rotation, the pointer's angle around the element center last event.
   (int, int)? _dragCorner; // width/height signs: (-1,-1)..(1,1)
   double _lastRotateDeg = 0; // pointer angle around the pivot, degrees
-  Offset? _rotatePivot; // element center in handle-local pixels
+  Offset? _rotatePivot; // element center in canvas pixels
 
   static const _gridStep = 1 / 24;
 
@@ -510,31 +515,37 @@ class _EditorScreenState extends State<EditorScreen> {
 
   void _onCanvasTap() => setState(() => _selIndex = null);
 
-  void _beginElementDrag(int index, Offset startLocal, {(int, int)? corner}) {
+  void _beginElementDrag(int index, Offset startGlobal, {(int, int)? corner}) {
     _dragIndex = index;
     _dragBase = _pageObj.elements[index];
-    _dragStartLocal = startLocal;
+    _dragStartLocal = _canvasPoint(startGlobal);
     _dragCorner = corner;
     final base = _dragBase!;
     final canvas = _canvasSize;
-    // Rotation pivot: the element center, expressed in the handle's local
-    // frame so atan2 angles are meaningful. The rotate handle sits at the
-    // top-center of the element box (handle origin = (w-16)/2 px from the
-    // left), so the center is (8, boxHeight/2) in handle-local pixels.
-    final short =
-        canvas.width < canvas.height ? canvas.width : canvas.height;
-    if (short > 0) {
-      _rotatePivot = Offset(8, base.h * short / 2);
-      _lastRotateDeg = _angleFromPivot(startLocal);
-    }
+    // Rotation pivot: the element center in the fixed canvas frame. Child
+    // widgets move and rotate DURING the gesture, so their local frames
+    // cannot serve as a stable coordinate space — the canvas can.
+    _rotatePivot = Offset(base.x * canvas.width, base.y * canvas.height);
+    _lastRotateDeg = _angleFromPivot(_dragStartLocal);
   }
 
-  /// Pointer angle around the rotation pivot, in degrees (atan2, 0 = right).
-  double _angleFromPivot(Offset local) {
+  /// A global pointer position translated into the canvas Stack's frame —
+  /// the one coordinate space that never moves during a drag.
+  Offset _canvasPoint(Offset global) {
+    final ctx = _canvasKey.currentContext;
+    if (ctx == null) return Offset.zero;
+    final box = ctx.findRenderObject();
+    if (box is! RenderBox) return Offset.zero;
+    return box.globalToLocal(global);
+  }
+
+  /// Pointer angle around the rotation pivot (canvas frame), in degrees
+  /// (atan2, 0 = right).
+  double _angleFromPivot(Offset canvasPoint) {
     final pivot = _rotatePivot;
     if (pivot == null) return 0;
-    final dx = local.dx - pivot.dx;
-    final dy = local.dy - pivot.dy;
+    final dx = canvasPoint.dx - pivot.dx;
+    final dy = canvasPoint.dy - pivot.dy;
     return math.atan2(dy, dx) * 180 / math.pi;
   }
 
@@ -559,7 +570,7 @@ class _EditorScreenState extends State<EditorScreen> {
     if (base == null || i == null || base.locked) return;
     final canvas = _canvasSize;
     if (canvas.width <= 0 || canvas.height <= 0) return;
-    final total = d.localPosition - _dragStartLocal;
+    final total = _canvasPoint(d.globalPosition) - _dragStartLocal;
     var x = base.x + total.dx / canvas.width;
     var y = base.y + total.dy / canvas.height;
     x = x.clamp(0.02, 0.98);
@@ -588,7 +599,7 @@ class _EditorScreenState extends State<EditorScreen> {
     final short = canvas.width < canvas.height ? canvas.width : canvas.height;
     if (short <= 0) return;
     final corner = _dragCorner ?? const (1, 1);
-    final total = d.localPosition - _dragStartLocal;
+    final total = _canvasPoint(d.globalPosition) - _dragStartLocal;
     final rotRad = base.rot * math.pi / 180;
     final cos = math.cos(-rotRad), sin = math.sin(-rotRad);
     // Project the gesture vector into element-local axes.
@@ -626,7 +637,7 @@ class _EditorScreenState extends State<EditorScreen> {
     final base = _dragBase;
     final i = _dragIndex;
     if (base == null || i == null || base.locked) return;
-    final now = _angleFromPivot(d.localPosition);
+    final now = _angleFromPivot(_canvasPoint(d.globalPosition));
     var delta = now - _lastRotateDeg;
     // Shortest angular step (sweeping over ±180° stays continuous).
     if (delta > 180) delta -= 360;
@@ -733,6 +744,7 @@ class _EditorScreenState extends State<EditorScreen> {
                           border: Border.all(color: kLine),
                         ),
                         child: Stack(
+                          key: _canvasKey,
                           clipBehavior: Clip.none,
                           children: [
                             if (_gridOn)
@@ -855,7 +867,7 @@ class _EditorScreenState extends State<EditorScreen> {
             onTap: () => setState(() => _selIndex = i),
             onPanStart: (d) {
               setState(() => _selIndex = i);
-              _beginElementDrag(i, d.localPosition);
+              _beginElementDrag(i, d.globalPosition);
             },
             onPanUpdate: _dragMove,
             onPanEnd: (_) => _endElementDrag(),
@@ -891,7 +903,7 @@ class _EditorScreenState extends State<EditorScreen> {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onPanStart: (d) =>
-              _beginElementDrag(_selIndex!, d.localPosition, corner: corner),
+              _beginElementDrag(_selIndex!, d.globalPosition, corner: corner),
           onPanUpdate: (d) {
             switch (kind) {
               case _HandleKind.resize:

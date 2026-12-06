@@ -1558,6 +1558,11 @@ class _PrndWidgetState extends State<PrndWidget> {
   /// while the release is pending (page switch, template change).
   int _generation = 0;
 
+  /// Gear whose 150 ms release is still pending, -1 none. A faster re-tap
+  /// of another gear cancels that timer via the generation bump — the gear
+  /// is released at once instead of staying pressed (issue #3 (ii)4).
+  int _heldGear = -1;
+
   @override
   void dispose() {
     _generation++;
@@ -1565,10 +1570,16 @@ class _PrndWidgetState extends State<PrndWidget> {
   }
 
   void _tap(int i) {
+    final held = _heldGear;
+    if (held >= 0 && held != i) {
+      widget.onButton((widget.baseButton + held, false));
+    }
+    _heldGear = i;
     widget.onButton((widget.baseButton + i, true));
     final gen = ++_generation;
     Future.delayed(const Duration(milliseconds: 150), () {
       if (!mounted || gen != _generation) return;
+      if (_heldGear == i) _heldGear = -1;
       widget.onButton((widget.baseButton + i, false));
     });
   }

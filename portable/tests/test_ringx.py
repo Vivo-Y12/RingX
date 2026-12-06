@@ -719,6 +719,63 @@ def test_phone_engine():
     eng.on_phone_event("connect", None)
     check("connect event tracked", eng.phone_connected)
 
+    # analog resets instantly on disconnect, not after the stale window
+    eng.on_phone_event("state",
+                       {"s": 0.6, "th": 0.7, "br": 0.2, "ax": [0.5], "bt": [6]})
+    eng.on_phone_event("disconnect", None)
+    check("disconnect resets analog instantly (iii)4",
+          not eng._phone_fresh() and eng._phone["steer"] == 0.0
+          and eng._phone["throttle"] == 0.0 and eng._phone["brake"] == 0.0
+          and eng._phone["aux"] == [0.0, 0.0, 0.0, 0.0])
+
+
+# --- phone: link restart when phone settings change (ii)8 ------------------
+
+def test_phone_link_restart():
+    print("phone link restart on port/enable change:")
+    vjoy = FakeVjoy()
+
+    class FakeLink:
+        def __init__(self):
+            self.calls = []
+
+        def start(self, port):
+            self.calls.append(("start", port))
+            return True, None
+
+        def stop(self):
+            self.calls.append(("stop", None))
+
+        def send_stat(self, enabled):
+            pass
+
+    store = ProfileStore(os.path.join(tempfile.mkdtemp(), "p.json"))
+    eng = Engine(store, Profile.defaults(), vjoy=vjoy, hook=FakeHook())
+    link = FakeLink()
+    eng.phone_link = link
+
+    # unrelated change: the link is not touched
+    p = Profile.from_dict(eng.profile.to_dict())
+    p.device_id = 2
+    eng.apply_profile(p)
+    check("no link restart on unrelated change", link.calls == [])
+
+    # port change: stop, then start with the new port
+    p = Profile.from_dict(eng.profile.to_dict())
+    p.phone_port = 9999
+    eng.apply_profile(p)
+    check("port change restarts the link (ii)8",
+          ("stop", None) in link.calls and ("start", 9999) in link.calls)
+
+    # turning the phone link off stops it without a restart
+    link.calls.clear()
+    p = Profile.from_dict(eng.profile.to_dict())
+    p.phone_enabled = False
+    eng.apply_profile(p)
+    check("disable stops the link",
+          ("stop", None) in link.calls and not any(
+              c[0] == "start" for c in link.calls))
+
 
 # --- phone: full 1..128 button space ----------------------------------------
 
@@ -1343,6 +1400,7 @@ if __name__ == "__main__":
     test_qr()
     test_engine()
     test_phone_engine()
+    test_phone_link_restart()
     test_phone_buttons_128()
     test_phone_aux_axes()
     test_wsserver()

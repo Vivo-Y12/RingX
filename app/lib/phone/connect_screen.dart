@@ -50,19 +50,34 @@ class _ConnectScreenState extends State<ConnectScreen> {
   }
 
   void _onSession() {
-    if (phoneSession.connected && mounted) {
-      // Plain push (not pushReplacement): when the controller pops on
-      // disconnect there is still a route underneath, so the pairing screen
-      // comes back instead of a black screen.
-      Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => const ControllerScreen(),
-      ));
-    }
+    if (!phoneSession.connected || !mounted) return;
+    // Flip-flopping links (Wi-Fi blips) fire this listener on every
+    // reconnect — push only while the pairing screen is actually on top,
+    // never a second controller route on top of the first (issue #3 (i)7).
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return;
+    // Plain push (not pushReplacement): when the controller pops on
+    // disconnect there is still a route underneath, so the pairing screen
+    // comes back instead of a black screen.
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => const ControllerScreen(),
+    ));
   }
 
   Future<void> _connect(String url) async {
     if (_connecting || phoneSession.connected) return;
     setState(() => _connecting = true);
+    // No token in the URL (Reconnect, a discovery reply, manual entry
+    // without a code): re-use the last successful pairing token so a
+    // paired phone re-pairs without retyping the code (issue #3 (ii)2).
+    // A stale token against a different PC just reads as a wrong code —
+    // the banner says what to do next.
+    if (QrPayload.tokenOf(url).isEmpty) {
+      final saved = await PhoneSession.lastToken();
+      if (saved.isNotEmpty) {
+        url = '$url${url.contains('?') ? '&' : '?'}tk=$saved';
+      }
+    }
     final (ok, err) = await phoneSession.connect(url);
     if (!mounted) return;
     setState(() => _connecting = false);
@@ -221,8 +236,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
                 TextField(
                   controller: _codeCtl,
                   decoration: const InputDecoration(
-                      labelText: 'Pairing code (on the PC panel, optional)',
-                      hintText: 'From the PC dashboard'),
+                      labelText: 'Pairing code (from the PC panel)',
+                      hintText: 'Shown under the QR on the PC'),
                   keyboardType: TextInputType.visiblePassword,
                   style: const TextStyle(fontSize: 13),
                 ),

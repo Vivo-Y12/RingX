@@ -77,12 +77,15 @@ class AxisConfig {
           (c) => c.name == json['curve'],
           orElse: () => ResponseCurve.smooth,
         ),
-        antiDeadzone: _clampDouble(
-            (json['antiDeadzone'] as num?)?.toDouble(), 0.0, 0.25, 0.05),
-        steeringLimit: _clampDouble(
-            (json['steeringLimit'] as num?)?.toDouble(), 0.3, 1.0, 1.0),
-        neutralOffset: _clampDouble(
-            (json['neutralOffset'] as num?)?.toDouble(), -0.3, 0.3, 0.0),
+        // Values pass through the num-checked clamp: a string where a
+        // number belongs (hand-edited JSON) takes the default instead of
+        // throwing a TypeError up the startup path (issue #3 (iii)2).
+        antiDeadzone:
+            _clampDouble(json['antiDeadzone'], 0.0, 0.25, 0.05),
+        steeringLimit:
+            _clampDouble(json['steeringLimit'], 0.3, 1.0, 1.0),
+        neutralOffset:
+            _clampDouble(json['neutralOffset'], -0.3, 0.3, 0.0),
       );
 }
 
@@ -91,8 +94,9 @@ int _clampInt(dynamic v, int min, int max, int fallback) {
   return i < min ? min : (i > max ? max : i);
 }
 
-double _clampDouble(num? v, double min, double max, double fallback) {
-  final d = (v ?? fallback).toDouble();
+double _clampDouble(dynamic v, double min, double max, double fallback) {
+  final d = v is num ? v.toDouble() : fallback;
+  if (d.isNaN) return fallback;
   return d < min ? min : (d > max ? max : d);
 }
 

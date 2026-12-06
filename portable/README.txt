@@ -71,6 +71,8 @@ USE — PHONE AS THE CONTROLLER (new in 0.2.0)
      Both work against this same server.
    - Phone buttons use the same 1-128 numbering on every edition, so
      the Truck layout's HORN (33) / LIGHT (34) work here too.
+   - Custom-axis faders (ax1-ax4) are APK-only: the browser page sends
+     just throttle/brake, no custom axes.
    - Keep the phone screen awake (or the page pauses): Settings >
      Developer options > Stay awake while charging, or just tap the
      screen occasionally.

@@ -27,7 +27,8 @@ the address plus its pairing code), then
 drives it over a **fast local UDP input channel** (fire-and-forget state
 frames at 100 Hz with instant button edges; a low-rate WebSocket keepalive
 stays as the fallback, and the whole handshake needs no port forwarding).
-Both channels are pairing-token authenticated. A
+Both channels are pairing-token authenticated; the WS pairing code is fixed
+for one receiver run (restarting the app picks a fresh one). A
 plain **browser controller page** is also served by the receiver at the same
 address — so any phone works, with or without the APK (the browser uses the
 WebSocket path).
@@ -142,7 +143,7 @@ The dashboard should say **"vJoy device 1 acquired"** and **"keyboard hook
 active"**. To connect your phone: enable the phone controller in the
 Settings tab, scan the QR code, drive.
 
-Self-check: `python tests\test_ringx.py` — 115 checks, runs on any OS with
+Self-check: `python tests\test_ringx.py` — 119 checks, runs on any OS with
 plain Python 3. The app's Dart tests run with `cd app && flutter test`.
 
 ## Features
@@ -230,7 +231,7 @@ RingX/
 ├── portable/            Python portable edition (stdlib only)
 │   ├── ringx_app/       engine, shaper, hook, ws server + discovery,
 │   │                    QR pairing code, phone.html
-│   └── tests/           115-check self-test suite
+│   └── tests/           119-check self-test suite
 ├── installer/           RingX.iss — Inno Setup installer script
 └── .github/workflows/   CI: tests + Windows installer + Android APK
 ```
