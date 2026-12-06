@@ -6,6 +6,7 @@
 library;
 
 import 'dart:ffi';
+import 'dart:io' show Platform;
 
 import 'package:ffi/ffi.dart' show calloc;
 
@@ -45,13 +46,31 @@ class Vjoy {
   /// write (~1500 calls and 800 allocations/s at 100 Hz x 7 axes).
   final Map<String, (int, int)> _rangeCache = {};
 
+  /// Candidate DLL locations, in order: the bare name (works when the DLL
+  /// sits beside the exe or is already on PATH), then the standard vJoy
+  /// setup dirs for both Program Files roots. The vJoy installer leaves
+  /// vJoyInterface.dll in Program Files without putting it on PATH, so
+  /// "driver installed but the app says not found" was the norm whenever
+  /// nothing shipped the DLL beside the app (issue #3 (iv)1).
+  static List<String> _dllCandidates() => [
+        _dllName,
+        '${Platform.environment['ProgramFiles'] ?? r'C:\Program Files'}'
+            r'\vJoy\x64\vJoyInterface.dll',
+        '${Platform.environment['ProgramFiles(x86)'] ??
+            r'C:\Program Files (x86)'}'
+            r'\vJoy\x64\vJoyInterface.dll',
+      ];
+
   /// Returns null when the DLL (or the driver) is not present.
   static Vjoy? tryOpen() {
-    try {
-      return Vjoy._(DynamicLibrary.open(_dllName));
-    } on ArgumentError {
-      return null;
+    for (final candidate in _dllCandidates()) {
+      try {
+        return Vjoy._(DynamicLibrary.open(candidate));
+      } on ArgumentError {
+        continue; // not at this location — try the next
+      }
     }
+    return null;
   }
 
   late final int Function() _enabled =
