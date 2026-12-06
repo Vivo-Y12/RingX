@@ -41,7 +41,7 @@ in the cloud. Get the results:
 1. Open this repo on GitHub → **Actions** tab → click the latest **Build RingX** run.
 2. Scroll to **Artifacts** at the bottom of the run page.
 3. Download:
-   - `RingX-setup-windows` — one-click installer (`RingX-Setup-0.5.0.exe`),
+   - `RingX-setup-windows` — one-click installer (`RingX-Setup-0.5.1.exe`),
      with an optional bundled vJoy driver install
    - `RingX-controller-android` — the phone controller APK (install it on any
      Android 7+ phone; signed with a CI-generated key, so sideload "unknown
@@ -113,7 +113,7 @@ python tool\make_icon.py          # generates windows\runner\resources\app_icon.
 flutter pub get
 flutter run -d windows           # dev
 flutter build windows --release  # ringx.exe under build\windows\x64\runner\Release
-iscc ..\installer\RingX.iss      # optional: RingX-Setup-0.5.0.exe in ..\dist
+iscc ..\installer\RingX.iss      # optional: RingX-Setup-0.5.1.exe in ..\dist
 ```
 
 Requires Flutter stable with the "Desktop development with C++" Visual Studio
