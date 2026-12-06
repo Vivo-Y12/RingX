@@ -70,7 +70,10 @@ class MapperEngine extends ChangeNotifier {
   double _phoneTh = 0;
   double _phoneBr = 0;
   final Set<int> _phoneButtons = {};
-  final Set<int> _phonePressed = {}; // vJoy buttons the phone caused
+
+  /// Buttons the phone source is currently holding (its own claim — the
+  /// union with the keyboard's decides what reaches the device).
+  final Set<int> _phonePressed = {};
   int _phoneLastSeenMs = -100000;
 
   final Map<AxisId, AxisShaper> _shapers = {
@@ -100,6 +103,11 @@ class MapperEngine extends ChangeNotifier {
   final List<Map<String, dynamic>> _phoneTemplates = [];
 
   final Set<int> _held = {};
+
+  /// Buttons the keyboard source is currently holding (its own claim — a
+  /// phone release must never cancel a key still being held, and vice
+  /// versa; only the union of both sources reaches the device).
+  final Set<int> _kbPressed = {};
 
   /// Buttons currently held down (phone + keyboard sources combined).
   final Set<int> _pressedButtons = {};
@@ -180,7 +188,7 @@ class MapperEngine extends ChangeNotifier {
   bool get phoneServerRunning => _phoneLink?.running ?? false;
 
   /// The current pairing token ('' while the phone link is off). Rides the
-  /// QR code and the discovery replies; the phone must echo it in hello.
+  /// QR code; the phone must echo it in hello.
   String get phonePairingToken => _phoneLink?.pairingToken ?? '';
 
   /// Last phone-link startup error, if any.
@@ -366,12 +374,12 @@ class MapperEngine extends ChangeNotifier {
       if (_recentKeys.length > 12) _recentKeys.removeLast();
     }
     ev.down ? _held.add(vk) : _held.remove(vk);
-    if (_enabled && (_acquired || _x360 != null)) {
-      for (final b in profile.bindings) {
-        if (b.vk == vk && b.act == Act.button) {
-          _setButton(b.button, ev.down);
-        }
-      }
+    for (final b in profile.bindings) {
+      if (b.vk != vk || b.act != Act.button) continue;
+      // Keyboard bookkeeping is source-local; only the union write is
+      // gated on mapping being on (issue #3 (iii)3).
+      ev.down ? _kbPressed.add(b.button) : _kbPressed.remove(b.button);
+      if (_enabled && (_acquired || _x360 != null)) _applyBtn(b.button);
     }
     _notifyThrottled(force: true);
   }
@@ -381,34 +389,45 @@ class MapperEngine extends ChangeNotifier {
   void setEnabled(bool value) {
     if (_enabled == value) return;
     _enabled = value;
-    if (!_enabled) {
-      for (final btn in _pressedButtons.toList()) {
-        _setButton(btn, false);
-      }
-    }
+    if (!_enabled) _releaseAllButtons();
     notifyListeners();
     _phoneLink?.send(StatMsg(enabled: value));
   }
 
-  void _setButton(int button, bool pressed) {
+  /// Union-writes one button: down while EITHER source (keyboard, phone)
+  /// still holds it — one source's release can never cancel the other's
+  /// press (issue #3 (iii)3).
+  void _applyBtn(int button) {
     final vjoy = _vjoy;
     final canVjoy = vjoy != null && _acquired;
     if (!canVjoy && _x360 == null) return; // no output device at all
-    if (canVjoy) vjoy.setBtn(pressed, profile.deviceId, button);
-    pressed ? _pressedButtons.add(button) : _pressedButtons.remove(button);
+    final want =
+        _kbPressed.contains(button) || _phonePressed.contains(button);
+    if (want == _pressedButtons.contains(button)) return;
+    if (canVjoy) vjoy.setBtn(want, profile.deviceId, button);
+    want ? _pressedButtons.add(button) : _pressedButtons.remove(button);
     _updateX360();
+  }
+
+  /// Drops every source's claim on every button (mapping off, profile
+  /// swap) and releases them on the device.
+  void _releaseAllButtons() {
+    _kbPressed.clear();
+    _phonePressed.clear();
+    for (final btn in _pressedButtons.toList()) {
+      _applyBtn(btn);
+    }
   }
 
   /// Neutralizes outputs immediately (buttons off, axes centered).
   void _resetOutputs() {
-    for (final btn in _pressedButtons.toList()) {
-      _setButton(btn, false);
-    }
+    _releaseAllButtons();
     for (final s in _shapers.values) {
       s.reset();
     }
-    _writeAxes();
-    _updateX360();
+    final aux = auxOut;
+    _writeAxes(aux);
+    _updateX360(aux);
   }
 
   /// Public reset used by the dashboard button: neutral + reset vJoy device.
@@ -445,8 +464,12 @@ class MapperEngine extends ChangeNotifier {
       }
       _releasePhoneButtons();
     }
-    _writeAxes();
-    _updateX360();
+    // One aux list per tick, shared by both writers — the getter stays
+    // for the UI, which reads it at its own (throttled) pace (issue #3
+    // (i)6).
+    final aux = auxOut;
+    _writeAxes(aux);
+    _updateX360(aux);
     _notifyThrottled();
   }
 
@@ -499,30 +522,28 @@ class MapperEngine extends ChangeNotifier {
     }
   }
 
-  /// Presses fresh phone buttons and releases the ones it let go of.
+  /// Presses fresh phone buttons and releases the ones it let go of. The
+  /// phone owns its own claim: a button still held by the keyboard stays
+  /// down when the phone releases it (issue #3 (iii)3).
   void _applyPhoneButtons() {
-    for (final btn in _phoneButtons) {
-      if (!_pressedButtons.contains(btn)) _setButton(btn, true);
-    }
-    for (final btn in _phonePressed.toList()) {
-      if (!_phoneButtons.contains(btn)) _setButton(btn, false);
-    }
+    final affected = {..._phonePressed, ..._phoneButtons};
     _phonePressed
       ..clear()
       ..addAll(_phoneButtons);
-  }
-
-  /// Releases the vJoy buttons the phone had pressed (keyboard-held ones
-  /// stay down — both sources share the device).
-  void _releasePhoneButtons() {
-    for (final btn in _phonePressed.toList()) {
-      if (!_keyboardHoldsButton(btn)) _setButton(btn, false);
+    for (final btn in affected) {
+      _applyBtn(btn);
     }
-    _phonePressed.clear();
   }
 
-  bool _keyboardHoldsButton(int button) => profile.bindings.any((b) =>
-      b.act == Act.button && b.button == button && _held.contains(b.vk));
+  /// Releases the phone's claims (stale phone, link off). Buttons the
+  /// keyboard still holds stay down — the union decides, not the source.
+  void _releasePhoneButtons() {
+    final affected = _phonePressed.toList();
+    _phonePressed.clear();
+    for (final btn in affected) {
+      _applyBtn(btn);
+    }
+  }
 
   Future<void> _startPhone() async {
     if (_phoneLink != null) return;
@@ -537,7 +558,12 @@ class MapperEngine extends ChangeNotifier {
     _phoneLink = link;
     _phoneSub = link.events.listen(_onPhoneMsg);
     _phoneClientSub = link.clientChanges.listen((up) {
-      if (!up) {
+      if (up) {
+        // Confirm the pairing at once: the phone waits for this stat
+        // before swapping to the controller, so a wrong code can never
+        // flash the driving screen open-and-closed (issue #3 (i)2).
+        link.send(StatMsg(enabled: _enabled));
+      } else {
         // Confirmed disconnect: release the buttons AND neutralize the
         // analog state at once — waiting for the 500 ms freshness timeout
         // lets the last wheel angle keep driving the car.
@@ -551,16 +577,18 @@ class MapperEngine extends ChangeNotifier {
         }
         _phoneLastSeenMs = -100000; // stale immediately
         _releasePhoneButtons();
-        _writeAxes();
-        _updateX360();
+        final aux = auxOut;
+        _writeAxes(aux);
+        _updateX360(aux);
       }
       notifyListeners();
     });
     // UDP discovery is optional: QR pairing works even when 5556 is taken.
+    // Replies carry the address only, never the live pairing token — the
+    // phone connects and presents the code itself (issue #3 (ii)6).
     final disco = DiscoveryResponder();
     final (dok, derr) = await disco.start(
-        wsPortProvider: () => _phoneLink?.port ?? 0,
-        tokenProvider: () => _phoneLink?.pairingToken ?? '');
+        wsPortProvider: () => _phoneLink?.port ?? 0);
     if (dok) {
       _discovery = disco;
     } else {
@@ -620,14 +648,17 @@ class MapperEngine extends ChangeNotifier {
     return 0;
   }
 
-  void _writeAxes() {
+  /// Writes the main + custom axes; [auxValues] lets a tick pass its one
+  /// shared aux list instead of the getter building a fresh one per
+  /// writer (issue #3 (i)6).
+  void _writeAxes([List<double>? auxValues]) {
     final vjoy = _vjoy;
     if (vjoy == null || !_acquired) return;
     final id = profile.deviceId;
     _writeAxis(vjoy, id, AxisId.steer, steerOut, centered: true);
     _writeAxis(vjoy, id, AxisId.throttle, throttleOut, centered: false);
     _writeAxis(vjoy, id, AxisId.brake, brakeOut, centered: false);
-    final aux = auxOut;
+    final aux = auxValues ?? auxOut;
     for (var i = 0; i < aux.length; i++) {
       _writeAuxAxis(vjoy, id, i, aux[i]);
     }
@@ -682,10 +713,11 @@ class MapperEngine extends ChangeNotifier {
   }
 
   /// Pushes one full report to the virtual pad from the live state.
-  void _updateX360() {
+  /// [auxValues] lets a tick pass its one shared aux list (issue #3 (i)6).
+  void _updateX360([List<double>? auxValues]) {
     final target = _x360;
     if (target == null) return;
-    final aux = auxOut;
+    final aux = auxValues ?? auxOut;
     final fields = X360Report.fromState(
       steer: steerOut,
       throttle: throttleOut,

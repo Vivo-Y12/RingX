@@ -2,6 +2,12 @@
 /// every RingX receiver on the LAN answers with `RINGX ws://<ip>:<port>`.
 /// Secondary to QR pairing — QR always works, this is the "find my PC"
 /// button. Both classes are `dart:io` only.
+///
+/// Replies carry the address only — never the live pairing token: any LAN
+/// device can ask "who is a RingX PC?", so discovery must not hand out the
+/// code that unlocks the receiver. The phone connects to the discovered
+/// address and presents the pairing code (or its saved token) itself,
+/// exactly like a manual entry (issue #3 (ii)6).
 library;
 
 import 'dart:async';
@@ -14,18 +20,16 @@ const int discoveryPort = 5556;
 const String discoveryQuery = 'RINGX_DISCOVER';
 const String discoveryReplyPrefix = 'RINGX ';
 
-/// PC side: answers discovery broadcasts with the live WebSocket URL.
+/// PC side: answers discovery broadcasts with the live WebSocket URL
+/// (address only — no token).
 class DiscoveryResponder {
   RawDatagramSocket? _sock;
   StreamSubscription? _sub;
 
   /// [wsPortProvider] must return the *bound* phone-link port (it may
   /// have shifted from the requested one when ports were busy).
-  /// [tokenProvider] supplies the current pairing token so a discovered
-  /// URL authenticates like a scanned QR.
   Future<(bool, String?)> start({
     required int Function() wsPortProvider,
-    String Function()? tokenProvider,
   }) async {
     if (_sock != null) return (true, null);
     final RawDatagramSocket sock;
@@ -48,16 +52,13 @@ class DiscoveryResponder {
       }
       final port = wsPortProvider();
       if (port < 1) return;
-      final token = tokenProvider?.call() ?? '';
-      // Answer from every LAN IPv4 so multi-homed machines work.
+      // Answer from every LAN IPv4 so multi-homed machines work. The
+      // token never rides this reply — the phone proves the code itself.
       PhoneLink.lanIps().then((ips) {
         for (final ip in ips) {
           try {
-            final url = token.isEmpty
-                ? 'ws://$ip:$port'
-                : 'ws://$ip:$port/?tk=$token';
-            sock.send(utf8.encode('$discoveryReplyPrefix$url'),
-                dg.address, dg.port);
+            sock.send(utf8.encode('$discoveryReplyPrefix'
+                'ws://$ip:$port'), dg.address, dg.port);
           } on SocketException catch (_) {
             // one interface down; the others still answer
           }
