@@ -103,7 +103,11 @@ class _ControllerScreenState extends State<ControllerScreen> {
 
   void _onSession() {
     if (!phoneSession.connected && mounted) {
-      Navigator.of(context).pop();
+      // A disconnect from anywhere (mid-drive, inside the editor or the
+      // calibration screen) returns straight to the pairing screen;
+      // popping only the top route left the disconnected controller
+      // open underneath.
+      Navigator.of(context).popUntil((route) => route.isFirst);
       return;
     }
     // Cadence follows the channel: faster ticks once UDP is carrying the
@@ -177,8 +181,8 @@ class _ControllerScreenState extends State<ControllerScreen> {
 
   /// Live custom-axis fader values (ax1..ax4), each 0..1. Only faders that
   /// actually exist on the active page ride the frame: an empty list tells
-  /// the receiver "no custom axes right now", which is what centers the X360
-  /// right thumbstick on layouts without ax faders instead of jamming it
+  /// the receiver "no custom axes right now", which is what centers the
+  /// X360 right thumbstick on layouts without ax faders instead of jamming it
   /// hard left.
   List<double> _auxValues() {
     final tpl = _tpl;
@@ -212,7 +216,7 @@ class _ControllerScreenState extends State<ControllerScreen> {
       _tiltZero = _tiltRawX; // recalibrate on enable
     }
     if (_pedalsOn) {
-      _pedalZero = _pedalRawY;
+      _pedalZero = _tiltRawY;
     }
     if (_tiltOn || _pedalsOn) {
       _tiltSub = accelerometerEventStream().listen((e) {
@@ -266,22 +270,30 @@ class _ControllerScreenState extends State<ControllerScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            _TopBar(
-              session: phoneSession,
-              templateName: tpl?.name ?? 'No template',
-              pages: pages,
-              page: _page,
-              onPage: (i) {
-                // Leaving a page must release what it held: the widget leaves
-                // the tree mid-press, its onPanEnd never fires, and a held
-                // button (HORN…) would stay down on the PC until re-tapped.
-                if (inputs.buttons.isNotEmpty) {
-                  inputs.clearButtons();
-                  if (phoneSession.connected) _send();
-                }
-                setState(() => _page = i);
-              },
-              onMenu: _openMenu,
+            // The bar must listen to the session itself: StatMsg flips
+            // mappingEnabled right after the START/STOP button is tapped,
+            // but the controller screen never rebuilds on its own — the
+            // toggle worked on the PC while looking dead on the phone.
+            ListenableBuilder(
+              listenable: phoneSession,
+              builder: (context, _) => _TopBar(
+                session: phoneSession,
+                templateName: tpl?.name ?? 'No template',
+                pages: pages,
+                page: _page,
+                onPage: (i) {
+                  // Leaving a page must release what it held: the widget
+                  // leaves the tree mid-press, its onPanEnd never fires,
+                  // and a held button (HORN…) would stay down on the PC
+                  // until re-tapped.
+                  if (inputs.buttons.isNotEmpty) {
+                    inputs.clearButtons();
+                    if (phoneSession.connected) _send();
+                  }
+                  setState(() => _page = i);
+                },
+                onMenu: _openMenu,
+              ),
             ),
             Expanded(
               child: page == null
