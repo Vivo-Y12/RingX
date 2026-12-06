@@ -72,21 +72,28 @@ class PhoneSession extends ChangeNotifier {
   StreamSubscription? _sub;
   String phoneName = 'Android phone';
 
-  /// UDP fast-input channel to the receiver (null until the receiver
-  /// advertises it via NetMsg and the local socket is up).
-  RawDatagramSocket? _udp;
-  InternetAddress? _udpAddr;
-  int _udpPort = 0;
-  String _udpToken = '';
+  /// True once the receiver answered the hello (or a legacy receiver let
+  /// the grace window pass) — `connected` reports this, not the raw socket,
+  /// so a rejected pairing never flashes the controller open (issue #3
+  /// (ii)2).
+  bool _paired = false;
 
-  bool get connected => _ws != null;
+  /// Resolves with the receiver's answer to our hello: 'ok' (stat frame),
+  /// 'wrongcode' (4001 close), 'closed' (anything else).
+  Completer<String>? _helloAck;
+
+  /// True only after the receiver answered the hello (a legacy receiver
+  /// stays silent past the grace window).
+  bool get connected => _ws != null && _paired;
 
   /// True while inputs can ride the UDP fast channel.
   bool get udpActive => _udp != null && _udpAddr != null && _ws != null;
 
   /// Connects to a `ws://host:port` URL (validated first; the controller
-  /// endpoint path is appended). The pairing token rides the QR/discovery
-  /// URL as ?tk=… and is presented in the hello frame. Returns (ok, error).
+  /// endpoint path is appended). The pairing token rides the QR URL as
+  /// ?tk=… and is presented in the hello frame. The controller swap waits
+  /// for the receiver's answer — a wrong code surfaces as an error banner
+  /// instead of a silent connect-flash-and-drop. Returns (ok, error).
   Future<(bool, String?)> connect(String rawUrl) async {
     final parsed = QrPayload.tryParse(rawUrl);
     if (parsed == null) {
@@ -106,6 +113,7 @@ class PhoneSession extends ChangeNotifier {
       _ws = ws;
       pcUrl = url;
       connecting = false;
+      _helloAck = Completer<String>();
       _sub = ws.listen(
         (data) {
           if (data is! String) return;
@@ -114,6 +122,8 @@ class PhoneSession extends ChangeNotifier {
           switch (msg) {
             case StatMsg(:final enabled):
               mappingEnabled = enabled;
+              // The receiver's first stat doubles as the pairing ack.
+              _completeHello('ok');
               notifyListeners();
             case TemplateMsg(:final template):
               final t = Template.tryParse(template);
@@ -136,7 +146,22 @@ class PhoneSession extends ChangeNotifier {
       // token (empty on manual host:port entry — legacy receivers accept
       // it, token-enforcing ones close with a clear reason).
       send(HelloMsg(name: phoneName, token: token));
-      await _remember(url);
+      // Token-enforcing receivers answer hello at once: a stat frame
+      // confirms the pairing, a 4001 close rejects it. Legacy receivers
+      // stay silent — the grace window lets them through like before.
+      final ack = await _helloAck!.future
+          .timeout(const Duration(seconds: 2), onTimeout: () => 'legacy');
+      if (ack == 'wrongcode' || ack == 'closed') {
+        // _closed() already tore the session down; the message it set is
+        // what the pairing screen shows.
+        if (error == null) {
+          error = 'The PC closed the connection right away.';
+        }
+        notifyListeners();
+        return (false, error);
+      }
+      _paired = true;
+      await _remember(url, token);
       notifyListeners();
       return (true, null);
     } catch (_) {
@@ -149,10 +174,27 @@ class PhoneSession extends ChangeNotifier {
     }
   }
 
+  void _completeHello(String outcome) {
+    final ack = _helloAck;
+    _helloAck = null;
+    if (ack != null && !ack.isCompleted) ack.complete(outcome);
+  }
+
   void _closed() {
+    // closeCode stays readable until the socket reference drops; 4001 =
+    // the receiver rejected the pairing code (issue #3 (i)2).
+    final code = _ws?.closeCode;
+    if (code == 4001) {
+      _completeHello('wrongcode');
+      error = 'Pairing code wrong or missing — enter the code from the '
+          'PC panel.';
+    } else {
+      _completeHello('closed');
+    }
     _sub?.cancel();
     _sub = null;
     _ws = null;
+    _paired = false;
     mappingEnabled = false;
     _closeUdp();
     notifyListeners();
@@ -161,9 +203,11 @@ class PhoneSession extends ChangeNotifier {
   // ---- UDP fast-input channel -------------------------------------------
 
   /// Opens the UDP channel to the receiver described by [NetMsg]. The
-  /// receiver's host is taken from the live WebSocket URL.
+  /// receiver's host is taken from the live WebSocket URL. The socket may
+  /// still be pre-pairing (NetMsg can land before the first stat) — only
+  /// traffic is gated, not the channel setup.
   Future<void> _openUdp(int port, String token) async {
-    if (!connected || port < 1 || port > 65535) return;
+    if (_ws == null || port < 1 || port > 65535) return;
     final host = _hostFromUrl(pcUrl);
     if (host == null) return;
     try {
@@ -256,15 +300,26 @@ class PhoneSession extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _remember(String url) async {
+  Future<void> _remember(String url, String token) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('ringx.lastUrl', url);
+    // The token pairs the NEXT "Reconnect" too — the stored URL never
+    // carries it, so without this a reconnect always failed with 4001
+    // (issue #3 (ii)2).
+    await prefs.setString('ringx.lastToken', token);
     await prefs.setString('ringx.phoneName', phoneName);
   }
 
   static Future<String?> lastUrl() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getString('ringx.lastUrl');
+  }
+
+  /// The pairing token of the last successful connection ('' when it
+  /// needed none) — "Reconnect" re-pairs without re-entering the code.
+  static Future<String> lastToken() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString('ringx.lastToken') ?? '';
   }
 }
 
@@ -286,7 +341,7 @@ class TemplatePrefs extends ChangeNotifier {
 
   /// True once the controller screen has shown its one-time "you can edit
   /// the layout" nudge.
-  bool get editTipShown => _editTipShown;
+  bool get _editTipShownGetter => _editTipShown;
 
   Future<void> markEditTipShown() async {
     _editTipShown = true;
