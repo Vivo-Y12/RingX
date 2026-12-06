@@ -72,6 +72,13 @@ class PhoneSession extends ChangeNotifier {
   StreamSubscription? _sub;
   String phoneName = 'Android phone';
 
+  // UDP fast-input channel: opened when the receiver's NetMsg advertises
+  // it; the hot input loop rides it while the WebSocket stays a keepalive.
+  RawDatagramSocket? _udp;
+  InternetAddress? _udpAddr;
+  int _udpPort = 0;
+  String _udpToken = '';
+
   /// True once the receiver answered the hello (or a legacy receiver let
   /// the grace window pass) — `connected` reports this, not the raw socket,
   /// so a rejected pairing never flashes the controller open (issue #3
@@ -341,7 +348,7 @@ class TemplatePrefs extends ChangeNotifier {
 
   /// True once the controller screen has shown its one-time "you can edit
   /// the layout" nudge.
-  bool get _editTipShownGetter => _editTipShown;
+  bool get editTipShown => _editTipShown;
 
   Future<void> markEditTipShown() async {
     _editTipShown = true;
@@ -351,6 +358,16 @@ class TemplatePrefs extends ChangeNotifier {
 
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
+    // Schema v2 (0.5.1): the factory layouts' vJoy-only buttons moved
+    // above 15 (the X360 face set carries 1..15 only). Saved templates are
+    // deliberately NOT renumbered — the game mappings users already bound
+    // to those buttons keep working; the new numbers apply to fresh preset
+    // seeds and factory pushes only (issue #3 (i)1). The marker records
+    // that this prefs file has been considered by schema v2.
+    const schemaKey = 'ringx.templates.schema';
+    if (prefs.getInt(schemaKey) == null) {
+      await prefs.setInt(schemaKey, 2);
+    }
     final raw = prefs.getString('ringx.templates');
     _editTipShown = prefs.getBool('ringx.editTipShown') ?? false;
     if (raw == null) {

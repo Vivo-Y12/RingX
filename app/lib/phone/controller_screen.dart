@@ -78,7 +78,7 @@ class _ControllerScreenState extends State<ControllerScreen> {
       content: Text('Tip: menu (⋮) → Edit layout to move pedals, buttons '
           'and switches anywhere you like.'),
       behavior: SnackBarBehavior.floating,
-      duration: const Duration(seconds: 5),
+      duration: Duration(seconds: 5),
     ));
   }
 
@@ -216,7 +216,7 @@ class _ControllerScreenState extends State<ControllerScreen> {
       _tiltZero = _tiltRawX; // recalibrate on enable
     }
     if (_pedalsOn) {
-      _pedalZero = _tiltRawY;
+      _pedalZero = _pedalRawY;
     }
     if (_tiltOn || _pedalsOn) {
       _tiltSub = accelerometerEventStream().listen((e) {
