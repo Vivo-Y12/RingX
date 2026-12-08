@@ -311,6 +311,36 @@ void main() {
           isTrue);
     });
 
+    test('truck: every emitted button is unique across both pages (i)2', () {
+      // The Cabin paddles used to emit 27/28 — the same numbers as the
+      // Switches page's LIFT AX/IGN, so paddle taps toggled the lift axle
+      // and ignition in-game (issue #3 round 3 (i)2).
+      final emitted = <int>[];
+      for (final page in Template.truck().pages) {
+        for (final e in page.elements) {
+          switch (e.kind) {
+            // Multi-button elements emit a contiguous range from base.
+            case ElKind.prnd:
+            case ElKind.dpad:
+              emitted.addAll([e.button, e.button + 1, e.button + 2,
+                  e.button + 3]);
+            case ElKind.shift:
+            case ElKind.rocker:
+              emitted.addAll([e.button, e.button + 1]);
+            case ElKind.toggle:
+            case ElKind.button:
+              emitted.add(e.button);
+            // Wheel/pedals/sticks/sliders carry a meaningless default
+            // button field — they emit nothing.
+            default:
+              break;
+          }
+        }
+      }
+      expect(emitted.toSet().length, emitted.length,
+          reason: 'two truck controls share one vJoy button');
+    });
+
     test('gamepad shoulders page has PS5/Xbox triggers', () {
       final page = Template.gamepad().pages[1];
       expect(page.name, 'Shoulders');

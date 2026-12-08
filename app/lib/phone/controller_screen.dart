@@ -63,9 +63,18 @@ class _ControllerScreenState extends State<ControllerScreen> {
       DeviceOrientation.landscapeRight,
     ]);
     phoneSession.addListener(_onSession);
+    // Templates can change under us: the PC pushes layouts live (saved +
+    // activated), the editor and the picker mutate them too — the page
+    // must follow instead of showing a stale layout (issue #3 round 3
+    // (iv)4).
+    templatePrefs.addListener(_onTemplatesChanged);
     _lastTickMs = DateTime.now().millisecondsSinceEpoch;
     _restartSendTimer();
     _maybeShowEditTip();
+    _maybeShowFactoryNudge();
+    // A template may have arrived from the PC while this screen was
+    // closed — surface it once the first frame is up.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onTemplatesChanged());
   }
 
   /// One-time nudge toward the layout editor (menu → Edit layout) — the
@@ -94,6 +103,7 @@ class _ControllerScreenState extends State<ControllerScreen> {
   @override
   void dispose() {
     phoneSession.removeListener(_onSession);
+    templatePrefs.removeListener(_onTemplatesChanged);
     _tiltSub?.cancel();
     _sendTimer?.cancel();
     inputs.dispose();
@@ -114,6 +124,66 @@ class _ControllerScreenState extends State<ControllerScreen> {
     // hot loop, back to 20 ms when only the WebSocket is available.
     final wanted = phoneSession.udpActive ? 10 : 20;
     if (wanted != _sendPeriodMs) _restartSendTimer();
+  }
+
+  /// Follows template changes: the PC can push a layout any moment (it is
+  /// saved and made active on arrival — this used to land silently while
+  /// the screen kept rendering the stale layout), and the picker/editor
+  /// change the active one too (issue #3 round 3 (iv)4).
+  void _onTemplatesChanged() {
+    if (!mounted) return;
+    final arrived = phoneSession.consumeTemplateFromPc();
+    setState(() => _tpl = templatePrefs.active);
+    if (arrived != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(
+            'Template from the PC: "$arrived" — now active. '
+            'Menu (⋮) → Switch template to change.'),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 4),
+      ));
+    }
+  }
+
+  /// One-time offer to reseed the factory layouts: installs carried over
+  /// from before 0.5.1 still have their driving buttons inside the X360
+  /// face set. Saved layouts deliberately keep their numbers; this dialog
+  /// is the opt-in reset path (issue #3 round 3 (iii)3).
+  Future<void> _maybeShowFactoryNudge() async {
+    if (!templatePrefs.factoryNumbersOffer ||
+        templatePrefs.factoryNudgeShown) {
+      return;
+    }
+    await templatePrefs.markFactoryNudgeShown();
+    if (!mounted) return;
+    final reset = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        backgroundColor: kSurface,
+        title: const Text('Factory layouts updated'),
+        content: const Text(
+            'RingX 0.5.1 moved the Racing/Truck driving buttons above 15 so '
+            'the Xbox 360 pad stops misfiring them. Your saved layouts keep '
+            'their old numbers (existing game mappings stay bound).\n\n'
+            'Reset your saved layouts to the new factory numbers?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(d, false),
+            child: const Text('Keep mine'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(d, true),
+            child: const Text('Reset to factory'),
+          ),
+        ],
+      ),
+    );
+    if (reset == true && mounted) {
+      await templatePrefs.saveAll(Template.presets());
+      if (mounted) {
+        setState(() => _tpl = templatePrefs.active);
+      }
+    }
   }
 
   // ---- aggregation ---------------------------------------------------------
@@ -154,10 +224,12 @@ class _ControllerScreenState extends State<ControllerScreen> {
         _down(inputs.stickR.value)).clamp(0.0, 1.0);
     _tickCount++;
     final aux = _auxValues();
-    if (phoneSession.udpActive && _tickCount % 25 != 0) {
-      // Hot loop: fire-and-forget UDP. Every 25th tick (~250 ms) one frame
-      // still rides the WebSocket, keeping the fallback path warm in case
-      // UDP is silently blocked.
+    if (phoneSession.udpActive && _tickCount % 10 != 0) {
+      // Hot loop: fire-and-forget UDP. Every 10th tick (~100 ms) one
+      // frame still rides the WebSocket — a denser fallback for the
+      // silent-UDP case than the old 250 ms spacing, so a dropped fast
+      // channel degrades to a playable ~10 Hz instead of a stutter
+      // (issue #3 round 3 (ii)2).
       phoneSession.sendState(steer, thr, brk, inputs.buttons, aux);
     } else {
       phoneSession.sendStateWs(steer, thr, brk, inputs.buttons, aux);
@@ -258,6 +330,22 @@ class _ControllerScreenState extends State<ControllerScreen> {
 
   // ---- UI ------------------------------------------------------------------
 
+  /// Elements whose vJoy numbers ride above the X360 face set (1..15) —
+  /// X360 carries only 1..15, so while that pad is live these controls
+  /// have nothing to reach and dim instead of dying silently (issue #3
+  /// round 3 (iii)4). Multi-button elements emit a contiguous range from
+  /// their base, so the base decides.
+  static bool _isVjoyOnly(TplElement e) => switch (e.kind) {
+        ElKind.prnd ||
+        ElKind.dpad ||
+        ElKind.shift ||
+        ElKind.rocker ||
+        ElKind.toggle ||
+        ElKind.button =>
+          e.button > 15,
+        _ => false,
+      };
+
   @override
   Widget build(BuildContext context) {
     final tpl = _tpl;
@@ -268,15 +356,14 @@ class _ControllerScreenState extends State<ControllerScreen> {
     return Scaffold(
       backgroundColor: kBg,
       body: SafeArea(
-        child: Column(
-          children: [
-            // The bar must listen to the session itself: StatMsg flips
-            // mappingEnabled right after the START/STOP button is tapped,
-            // but the controller screen never rebuilds on its own — the
-            // toggle worked on the PC while looking dead on the phone.
-            ListenableBuilder(
-              listenable: phoneSession,
-              builder: (context, _) => _TopBar(
+        // The whole surface listens to the session: the top bar needs the
+        // START/STOP state (StatMsg flips it without any phone tap) and
+        // the page needs the X360 flag for dimming vJoy-only controls.
+        child: ListenableBuilder(
+          listenable: phoneSession,
+          builder: (context, _) => Column(
+            children: [
+              _TopBar(
                 session: phoneSession,
                 templateName: tpl?.name ?? 'No template',
                 pages: pages,
@@ -294,49 +381,63 @@ class _ControllerScreenState extends State<ControllerScreen> {
                 },
                 onMenu: _openMenu,
               ),
-            ),
-            Expanded(
-              child: page == null
-                  ? const Center(
-                      child: Text('No template selected.',
-                          style: TextStyle(color: kMuted)))
-                  : LayoutBuilder(
-                      builder: (context, cons) {
-                        final w = cons.maxWidth;
-                        final h = cons.maxHeight;
-                        final short = w < h ? w : h;
-                        return Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            for (final e in page.elements)
-                              if (!e.hidden)
-                                () {
-                                  final bw = e.w * short;
-                                  final bh = e.h * short;
-                                  final child = _elementWidget(e);
-                                  final body = e.rot != 0
-                                      ? Transform.rotate(
-                                          angle: e.rot * 3.141592653589793 / 180,
-                                          child: child,
-                                        )
-                                      : child;
-                                  return Positioned(
-                                    left: e.x * w - bw / 2,
-                                    top: e.y * h - bh / 2,
-                                    width: bw,
-                                    height: bh,
-                                    child: e.opacity < 1.0
-                                        ? Opacity(
-                                            opacity: e.opacity, child: body)
-                                        : body,
-                                  );
-                                }(),
-                          ],
-                        );
-                      },
-                    ),
-            ),
-          ],
+              Expanded(
+                child: page == null
+                    ? const Center(
+                        child: Text('No template selected.',
+                            style: TextStyle(color: kMuted)))
+                    : LayoutBuilder(
+                        builder: (context, cons) {
+                          final w = cons.maxWidth;
+                          final h = cons.maxHeight;
+                          final short = w < h ? w : h;
+                          return Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              for (final e in page.elements)
+                                if (!e.hidden)
+                                  () {
+                                    final dimVjoyOnly = phoneSession.x360Active &&
+                                        _isVjoyOnly(e);
+                                    final bw = e.w * short;
+                                    final bh = e.h * short;
+                                    final child = _elementWidget(e);
+                                    var body = e.rot != 0
+                                        ? Transform.rotate(
+                                            angle:
+                                                e.rot * 3.141592653589793 / 180,
+                                            child: child,
+                                          )
+                                        : child;
+                                    if (e.opacity < 1.0) {
+                                      body = Opacity(
+                                          opacity: e.opacity, child: body);
+                                    }
+                                    if (dimVjoyOnly) {
+                                      // Dead on X360: visibly disabled, and
+                                      // untouchable so taps cannot type
+                                      // into focused text fields either.
+                                      body = IgnorePointer(
+                                        ignoring: true,
+                                        child: Opacity(
+                                            opacity: 0.3, child: body),
+                                      );
+                                    }
+                                    return Positioned(
+                                      left: e.x * w - bw / 2,
+                                      top: e.y * h - bh / 2,
+                                      width: bw,
+                                      height: bh,
+                                      child: body,
+                                    );
+                                  }(),
+                            ],
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
         ),
       ),
     );

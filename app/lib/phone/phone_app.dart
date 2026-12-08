@@ -72,6 +72,11 @@ class PhoneSession extends ChangeNotifier {
   StreamSubscription? _sub;
   String phoneName = 'Android phone';
 
+  /// True while the PC's Xbox 360 pad carries the output — controls on
+  /// vJoy-only numbers (16+) have no X360 equivalent and dim on the
+  /// controller (issue #3 round 3 (iii)4).
+  bool x360Active = false;
+
   // UDP fast-input channel: opened when the receiver's NetMsg advertises
   // it; the hot input loop rides it while the WebSocket stays a keepalive.
   RawDatagramSocket? _udp;
@@ -93,8 +98,26 @@ class PhoneSession extends ChangeNotifier {
   /// stays silent past the grace window).
   bool get connected => _ws != null && _paired;
 
+  /// Name of the template the PC last pushed ('' → none). Read once: the
+  /// controller consumes it to greet a received layout with a SnackBar
+  /// instead of it landing silently (issue #3 round 3 (iv)4).
+  String? _templateFromPc;
+  String? consumeTemplateFromPc() {
+    final n = _templateFromPc;
+    _templateFromPc = null;
+    return n;
+  }
+
   /// True while inputs can ride the UDP fast channel.
   bool get udpActive => _udp != null && _udpAddr != null && _ws != null;
+
+  /// Host and port of the live session (null when not connected) — the
+  /// pairing screen resumes straight into the controller when
+  /// "Reconnect" targets the same PC (issue #3 round 3 (iv)2).
+  (String, int)? get pcHostPort {
+    if (_ws == null) return null;
+    return QrPayload.hostPort(pcUrl ?? '');
+  }
 
   /// Connects to a `ws://host:port` URL (validated first; the controller
   /// endpoint path is appended). The pairing token rides the QR URL as
@@ -127,14 +150,18 @@ class PhoneSession extends ChangeNotifier {
           final msg = PhoneMsg.tryDecode(data);
           if (msg == null) return;
           switch (msg) {
-            case StatMsg(:final enabled):
+            case StatMsg(:final enabled, :final x360):
               mappingEnabled = enabled;
+              x360Active = x360;
               // The receiver's first stat doubles as the pairing ack.
               _completeHello('ok');
               notifyListeners();
             case TemplateMsg(:final template):
               final t = Template.tryParse(template);
-              if (t != null) templatePrefs.addFromPc(t);
+              if (t != null) {
+                _templateFromPc = t.name;
+                templatePrefs.addFromPc(t);
+              }
             case NetMsg(:final udpPort, :final token):
               _openUdp(udpPort, token);
             case HelloMsg():
@@ -203,6 +230,7 @@ class PhoneSession extends ChangeNotifier {
     _ws = null;
     _paired = false;
     mappingEnabled = false;
+    x360Active = false;
     _closeUdp();
     notifyListeners();
   }
@@ -337,6 +365,12 @@ class TemplatePrefs extends ChangeNotifier {
   String _activeName = '';
   bool _editTipShown = false;
 
+  /// Set once when this install's saved list predates the schema-v2
+  /// renumber — the controller offers a factory reset for it (issue #3
+  /// round 3 (iii)3).
+  bool _factoryNumbersOffer = false;
+  bool _nudgeShown = false;
+
   List<Template> get templates => List.unmodifiable(_templates);
 
   Template? get active {
@@ -349,6 +383,19 @@ class TemplatePrefs extends ChangeNotifier {
   /// True once the controller screen has shown its one-time "you can edit
   /// the layout" nudge.
   bool get editTipShown => _editTipShown;
+
+  /// True when a saved list that predates the schema-v2 renumber was
+  /// found (the one-time factory-reset offer rides on this).
+  bool get factoryNumbersOffer => _factoryNumbersOffer;
+
+  /// True once the factory-numbers dialog has been shown (offer or not).
+  bool get factoryNudgeShown => _nudgeShown;
+
+  Future<void> markFactoryNudgeShown() async {
+    _nudgeShown = true;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('ringx.factoryNudgeShown', true);
+  }
 
   Future<void> markEditTipShown() async {
     _editTipShown = true;
@@ -363,12 +410,16 @@ class TemplatePrefs extends ChangeNotifier {
     // deliberately NOT renumbered — the game mappings users already bound
     // to those buttons keep working; the new numbers apply to fresh preset
     // seeds and factory pushes only (issue #3 (i)1). The marker records
-    // that this prefs file has been considered by schema v2.
+    // that this prefs file has been considered by schema v2 — and a list
+    // that predates it earns the one-time "Reset to factory?" nudge in
+    // the controller (issue #3 round 3 (iii)3).
     const schemaKey = 'ringx.templates.schema';
+    final raw = prefs.getString('ringx.templates');
     if (prefs.getInt(schemaKey) == null) {
       await prefs.setInt(schemaKey, 2);
+      _factoryNumbersOffer = raw != null;
     }
-    final raw = prefs.getString('ringx.templates');
+    _nudgeShown = prefs.getBool('ringx.factoryNudgeShown') ?? false;
     _editTipShown = prefs.getBool('ringx.editTipShown') ?? false;
     if (raw == null) {
       _templates = Template.presets();

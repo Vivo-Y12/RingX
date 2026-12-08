@@ -10,6 +10,7 @@ the UDP "Find PC" discovery responder, and headless UI smoke tests (need
 Xvfb on Linux; skipped if no display is possible).
 """
 
+import math
 import os
 import queue
 import shutil
@@ -251,6 +252,18 @@ def test_shaper():
     check("config clamps bad values", bad.attack_ms == 10
           and bad.decay_ms == 180 and bad.curve == "smooth"
           and bad.anti_dz == 0.25)
+
+    # NaN/inf literals (json.loads accepts them) fall back to the
+    # defaults instead of poisoning the shaping math (round 3 (ii)4)
+    nan_cfg = AxisConfig.from_dict(
+        {"attack_ms": float("inf"), "decay_ms": float("nan"),
+         "anti_dz": float("nan"), "steer_limit": float("nan"),
+         "neutral_offset": float("inf")})
+    check("NaN/inf axis config reads defaults",
+          nan_cfg.attack_ms == 350 and nan_cfg.decay_ms == 180
+          and math.isfinite(nan_cfg.anti_dz)
+          and math.isfinite(nan_cfg.steer_limit)
+          and math.isfinite(nan_cfg.neutral_offset))
 
 
 # --- profile ----------------------------------------------------------------
@@ -696,6 +709,36 @@ def test_phone_engine():
     eng.tick(20)
     check("hostile phone state clamped", eng.steer_out == 0.0
           and eng.throttle_out <= 1.0 and eng.brake_out == 0.0)
+
+    # NaN/inf literals (json.loads accepts them) read as neutral, never
+    # as full-lock steering (issue #3 round 3 (ii)4)
+    nan = float("nan")
+    eng.on_phone_event("state", {"s": nan, "th": float("inf"),
+                                 "br": float("-inf"), "bt": []})
+    eng.tick(20)
+    check("NaN/inf phone state reads as neutral",
+          eng.steer_out == 0.0 and eng.throttle_out == 0.0
+          and eng.brake_out == 0.0)
+
+    # per-source buttons: a phone release must not cancel the keyboard's
+    # press on the same button (issue #3 round 3 (ii)3). Button 7 is
+    # unused so far, so tuple history needs no clearing.
+    kb_vk = 0x2E  # some key not in the stock bindings
+    p2 = Profile.from_dict(eng.profile.to_dict())
+    p2.bindings = list(p2.bindings) + [Binding(vk=kb_vk, act="button",
+                                               button=7)]
+    eng.profile = p2
+    eng.on_key(kb_vk, True)
+    check("keyboard press claims its button",
+          (True, 1, 7) in vjoy.btn_writes)
+    eng.on_phone_event("state", {"s": 0, "th": 0, "br": 0, "bt": [7, 9]})
+    eng.on_phone_event("state", {"s": 0, "th": 0, "br": 0, "bt": [9]})
+    check("phone release keeps the keyboard's button down (ii)3",
+          (False, 1, 7) not in vjoy.btn_writes
+          and (True, 1, 9) in vjoy.btn_writes)
+    eng.on_key(kb_vk, False)
+    check("keyboard release drops the shared button",
+          (False, 1, 7) in vjoy.btn_writes)
 
     # toggle event flips mapping
     eng.on_phone_event("toggle", None)
@@ -1158,9 +1201,9 @@ def test_discovery():
                 break
     except OSError:
         pass
-    check("discovery reply carries this PC's ws url + pairing token",
+    check("discovery reply carries this PC's ws url (token never)",
           reply is not None and reply.startswith("ws://")
-          and f":{link.port}/" in reply and "?tk=" in reply)
+          and f":{link.port}" in reply and "?tk=" not in reply)
     # drain extra replies (multi-homed machines answer once per interface)
     cli.settimeout(0.2)
     try:

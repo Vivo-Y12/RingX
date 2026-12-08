@@ -200,7 +200,17 @@ class PhoneLink {
             req.response.headers.contentType =
                 ContentType('text', 'html', charset: 'utf-8');
             req.response.headers.set('Cache-Control', 'no-store');
-            req.response.add(_pageWithPairingToken(bytes));
+            // The live pairing token rides the page ONLY to callers that
+            // already present it (?tk=…, the QR/discovery audience). Anyone
+            // else gets the tokenless page — the form with a pairing-code
+            // field — so a plain GET from any LAN device no longer leaks
+            // the code the WebSocket gate enforces (issue #3 round 3
+            // (ii)1).
+            final tk = req.uri.queryParameters['tk'] ?? '';
+            final pageToken = _wsToken.isNotEmpty && tk == _wsToken
+                ? _wsToken
+                : '';
+            req.response.add(_pageWithPairingToken(bytes, pageToken));
             await req.response.close();
           } else {
             _httpText(req, 200, 'phone page not bundled');
@@ -228,15 +238,14 @@ class PhoneLink {
   }
 
   /// The controller page ships a `__RINGX_TOKEN__` placeholder; serving
-  /// swaps in the live pairing token so the browser page can authenticate
-  /// like the app does. Pages without the placeholder (older assets) are
-  /// served unchanged.
-  List<int> _pageWithPairingToken(List<int> bytes) {
-    if (_wsToken.isEmpty) return bytes;
+  /// swaps in [token] — the live pairing code for QR-bearing callers, ''
+  /// for everyone else (the page then opens its pairing-code form).
+  /// Pages without the placeholder (older assets) are served unchanged.
+  List<int> _pageWithPairingToken(List<int> bytes, String token) {
     try {
       final page = utf8.decode(bytes);
       if (!page.contains('__RINGX_TOKEN__')) return bytes;
-      return utf8.encode(page.replaceAll('__RINGX_TOKEN__', _wsToken));
+      return utf8.encode(page.replaceAll('__RINGX_TOKEN__', token));
     } on FormatException {
       return bytes; // not valid UTF-8: serve it untouched
     }

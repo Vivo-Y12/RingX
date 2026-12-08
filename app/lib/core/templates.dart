@@ -328,7 +328,8 @@ class Template {
   /// Every driving control sits above 15: X360 carries 1..15 only, so a
   /// HORN on button 1 reached the Xbox output as "d-pad up" (issue #3
   /// (i)1). Saved templates from before the renumber keep their old
-  /// numbers — the migration note lives in phone_app.dart.
+  /// numbers; the one-time "Reset to factory?" nudge for those installs
+  /// lives in the controller screen (see phone_app.dart's schema marker).
   static Template racing() => const Template(
         name: 'Racing',
         pages: [
@@ -473,8 +474,10 @@ class Template {
   /// Truck layout: wheel + pedals + PRND + paddles + range/splitter rockers
   /// on the Cabin page, and the full switch panel (drivetrain, driving aids,
   /// lights) on the Switches page. Cabin's driving controls (PRND, LIGHT,
-  /// WIPER, HAZRD, RANGE) sit above 15 like the switch panel — nothing on
-  /// the Xbox face set, everything on its own vJoy number (issue #3 (i)1).
+  /// WIPER, HAZRD, RANGE, paddles) sit above 15 like the switch panel —
+  /// nothing on the Xbox face set, everything on its own vJoy number
+  /// (issue #3 (i)1; the paddles ride 44/45 because their old 27/28
+  /// collided with the Switches page's LIFT AX/IGN — round 3 (i)2).
   static Template truck() => const Template(
         name: 'Truck',
         pages: [
@@ -498,7 +501,7 @@ class Template {
                   kind: ElKind.slider, x: 0.66, y: 0.12, w: 0.26, h: 0.08,
                   label: 'RET', axis: 'brake'),
               TplElement(
-                  kind: ElKind.shift, x: 0.60, y: 0.44, w: 0.24, h: 0.22, button: 27),
+                  kind: ElKind.shift, x: 0.60, y: 0.44, w: 0.24, h: 0.22, button: 44),
               TplElement(
                   kind: ElKind.toggle,
                   x: 0.13, y: 0.44, w: 0.22, h: 0.14,

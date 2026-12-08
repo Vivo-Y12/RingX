@@ -50,7 +50,13 @@ class _ConnectScreenState extends State<ConnectScreen> {
   }
 
   void _onSession() {
-    if (!phoneSession.connected || !mounted) return;
+    if (!mounted) return;
+    if (!phoneSession.connected) {
+      // Session dropped (server off, Wi-Fi blip): repaint so the
+      // last-connection card drops its "Resume" label.
+      setState(() {});
+      return;
+    }
     // Flip-flopping links (Wi-Fi blips) fire this listener on every
     // reconnect — push only while the pairing screen is actually on top,
     // never a second controller route on top of the first (issue #3 (i)7).
@@ -65,7 +71,23 @@ class _ConnectScreenState extends State<ConnectScreen> {
   }
 
   Future<void> _connect(String url) async {
-    if (_connecting || phoneSession.connected) return;
+    if (_connecting) return;
+    if (phoneSession.connected) {
+      // The system back button pops the controller but leaves the session
+      // alive — the pairing screen sits on top of a live link. "Reconnect"
+      // on the SAME PC must hop back into the drive instead of
+      // dead-returning (that dead-end forced users to kill the app —
+      // issue #3 round 3 (iv)2). A different PC falls through and
+      // re-pairs normally.
+      final live = phoneSession.pcHostPort;
+      final target = QrPayload.hostPort(url);
+      if (live != null && target != null && live == target) {
+        Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => const ControllerScreen(),
+        ));
+        return;
+      }
+    }
     setState(() => _connecting = true);
     // No token in the URL (Reconnect, a discovery reply, manual entry
     // without a code): re-use the last successful pairing token so a
@@ -274,9 +296,13 @@ class _ConnectScreenState extends State<ConnectScreen> {
                   Expanded(
                       child: Text(_lastUrl!,
                           style: const TextStyle(fontFamily: 'monospace', fontSize: 13))),
+                  // "Resume" while the popped controller's session is
+                  // still live (system back button), "Reconnect" once the
+                  // link dropped.
                   FilledButton.tonal(
                     onPressed: () => _connect(_lastUrl!),
-                    child: const Text('Reconnect'),
+                    child:
+                        Text(phoneSession.connected ? 'Resume' : 'Reconnect'),
                   ),
                 ],
               ),
@@ -298,7 +324,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
             child: Text(
               phoneSession.connecting
                   ? 'Connecting…'
-                  : 'RingX Controller 0.5.1 — free, offline, no account',
+                  : 'RingX Controller 0.5.2 — free, offline, no account',
               style: const TextStyle(color: Color(0xFF7A8089), fontSize: 11),
             ),
           ),

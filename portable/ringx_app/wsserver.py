@@ -86,9 +86,18 @@ class _Handler(socketserver.StreamRequestHandler):
         if len(parts) < 2:
             self._http(400, b"bad request")
             return
-        method, path = parts[0], parts[1].split("?")[0]
+        method, raw_path = parts[0], parts[1]
+        path = raw_path.split("?")[0]
+        link = self.server.link
         if method == "GET" and path in ("/", "/index.html"):
-            self._http(200, self.server.link._load_page(),
+            # The live pairing token rides the page only to callers that
+            # already present it (?tk=…, the QR audience). Anyone else on
+            # the LAN gets the tokenless page — the form with the
+            # pairing-code field — so a plain GET cannot read the code the
+            # WebSocket gate enforces (issue #3 round 3 (ii)1).
+            query = raw_path.split("?", 1)[1] if "?" in raw_path else ""
+            authed = bool(link._token) and f"tk={link._token}" in query
+            self._http(200, link._load_page(authed),
                        "text/html; charset=utf-8")
         elif method == "GET" and path == "/favicon.ico":
             self._http(204, b"")
@@ -481,12 +490,16 @@ class PhoneLink:
                 continue
             if query != DISCOVERY_QUERY or not self.port:
                 continue
-            # answer from every LAN IPv4 so multi-homed machines work
-            for url in self.urls():
-                ws_url = "ws://" + url.split("//", 1)[-1]
+            # Answer with the address only, never the live pairing token
+            # (the old reply built from urls() leaked ?tk=… to every LAN
+            # device; the phone presents its saved/typed code itself —
+            # parity with the receiver app's DiscoveryResponder, issue #3
+            # round 3 (i)3 / (iii)1).
+            for ip in self._lan_ips():
                 try:
                     self._disc_sock.sendto(
-                        (DISCOVERY_REPLY + ws_url).encode("utf-8"), addr)
+                        (DISCOVERY_REPLY + f"ws://{ip}:{self.port}").encode(
+                            "utf-8"), addr)
                 except OSError:
                     continue  # one interface down; the others still answer
 
@@ -537,7 +550,7 @@ class PhoneLink:
 
     # ---- info ---------------------------------------------------------------
 
-    def _load_page(self):
+    def _load_page(self, authed=False):
         if not self._page_checked:
             self._page_checked = True
             try:
@@ -547,17 +560,19 @@ class PhoneLink:
                 self._page = (b"<!doctype html><meta charset=utf-8>"
                               b"<body>phone page (phone.html) missing")
         page = self._page
-        if page and self._token:
-            # Swap the placeholder for the live pairing token so the
-            # browser page can authenticate like the app does.
+        if page:
+            # Swap the placeholder for the live pairing token only when the
+            # caller presented it; tokenless serves get '' and the page
+            # opens its pairing-code form (issue #3 round 3 (ii)1).
+            token = self._token if (authed and self._token) else ""
             page = page.replace(b"__RINGX_TOKEN__",
-                                self._token.encode("ascii"))
+                                token.encode("ascii"))
         return page
 
-    def urls(self):
-        """http://ip:port/?tk=… candidates for every local IPv4 address
-        (the browser page authenticates with the token; scanning the QR
-        does the same for the app)."""
+    def _lan_ips(self):
+        """Every local IPv4 candidate (loopback only when nothing else
+        resolves) — the shared source for the QR/status URLs and the
+        tokenless discovery replies."""
         ips = set()
         try:
             for info in socket.getaddrinfo(socket.gethostname(), None,
@@ -567,11 +582,17 @@ class PhoneLink:
             pass
         ips.discard("127.0.0.1")
         if not ips:
-            if not self.port:
-                return []
-            return [f"http://127.0.0.1:{self.port}/?tk={self._token}"]
-        return sorted(f"http://{ip}:{self.port}/?tk={self._token}"
-                      for ip in ips)
+            return ["127.0.0.1"] if self.port else []
+        return sorted(ips)
+
+    def urls(self):
+        """http://ip:port/?tk=… candidates for every local IPv4 address
+        (these are the QR/status-panel URLs the USER sees — they carry the
+        token by design; discovery replies never do)."""
+        if not self.port:
+            return []
+        return [f"http://{ip}:{self.port}/?tk={self._token}"
+                for ip in self._lan_ips()]
 
     def status_text(self):
         if not self.running:

@@ -41,13 +41,21 @@ in the cloud. Get the results:
 1. Open this repo on GitHub → **Actions** tab → click the latest **Build RingX** run.
 2. Scroll to **Artifacts** at the bottom of the run page.
 3. Download:
-   - `RingX-setup-windows` — one-click installer (`RingX-Setup-0.5.1.exe`),
+   - `RingX-setup-windows` — one-click installer (`RingX-Setup-0.5.2.exe`),
      with an optional bundled vJoy driver install
-   - `RingX-controller-android` — the phone controller APK (install it on any
-     Android 7+ phone; signed with a CI-generated key, so sideload "unknown
-     sources" once)
+   - `RingX-controller-android` — the phone controller APK (install it on
+     any Android 7+ phone; allow "unknown sources" sideloading once)
 
 Artifacts expire after 90 days — just re-run the workflow to refresh them.
+
+> **APK update says "app not installed"?** That is Android refusing a
+> signature change between builds. CI signs the APK with a stable release
+> key kept in GitHub Secrets — `RINGX_KEYSTORE_B64` + `RINGX_KEYSTORE_PASS`
+> (and optionally `RINGX_KEY_ALIAS`); the exact one-time commands to create
+> the key are in `.github/workflows/build.yml`. Until those secrets are
+> set, each run builds with a throwaway key, so upgrading means
+> uninstall-once-then-install. With the secrets in place, every future
+> APK installs straight over the previous one.
 
 ## Pairing a phone (60 seconds)
 
@@ -55,9 +63,10 @@ Artifacts expire after 90 days — just re-run the workflow to refresh them.
 2. **Dashboard → Phone Controller** shows a big QR with
    `ws://<pc-ip>:<port>/?tk=…` plus the **pairing code** under it.
 3. On the phone: install the APK → **Scan the PC QR code** → connected.
-   - No APK? Open the same address in the phone browser — the touch
-     controller page loads itself (already paired; a saved page asks for
-     the pairing code once).
+   - No APK? Open the same address (`http://<pc-ip>:<port>`) in the phone
+     browser — the touch controller page loads and asks for the pairing
+     code once (it is under the PC's QR). A saved/file:// copy remembers
+     host + code.
    - Typing the address by hand? Type the pairing code too — it is the
      `tk=` part of the URL, shown under the QR. Pairing stops any other
      device on the Wi-Fi from driving your car.
@@ -81,6 +90,29 @@ Everything on the phone screen is a freely arranged element:
 
 The controller shows a one-time tip pointing at this menu the first time it
 connects.
+
+The PC's **Templates** screen can push any layout (factory or received)
+back to the phone with the send button — it lands live, is saved as
+"From PC · name" and becomes active, with a confirmation on the phone.
+
+## How to test without a game
+
+No racing game installed yet? You can still watch RingX drive a virtual
+controller end to end:
+
+1. **Windows Game Controllers panel** — press `Win + R`, run `joy.cpl`,
+   pick **vJoy Device** → **Properties**: the Test tab shows the axis
+   cross/bars move live as you steer, throttle and brake, and the
+   buttons row lights up 1..128.
+2. **Xbox 360 emulation on?** The same panel lists "Xbox 360 Controller
+   for Windows" — its Properties page tests sticks, triggers and
+   vibration.
+3. **Browser tester** — open `gamepad-tester.com` (or
+   `hardwaretester.com/gamepad`) in Chrome/Edge on the PC: it polls every
+   connected pad live — XInput (the emulated Xbox pad) and DirectInput
+   (vJoy) both.
+4. **Phone link** — Dashboard → Phone Controller shows live
+   steering/pedal bars under the QR while you drive, no game needed.
 
 ## One-time setup (PC side)
 
@@ -113,7 +145,7 @@ python tool\make_icon.py          # generates windows\runner\resources\app_icon.
 flutter pub get
 flutter run -d windows           # dev
 flutter build windows --release  # ringx.exe under build\windows\x64\runner\Release
-iscc ..\installer\RingX.iss      # optional: RingX-Setup-0.5.1.exe in ..\dist
+iscc ..\installer\RingX.iss      # optional: RingX-Setup-0.5.2.exe in ..\dist
 ```
 
 Requires Flutter stable with the "Desktop development with C++" Visual Studio
@@ -129,9 +161,11 @@ flutter build apk --release               # app-release.apk
 ```
 
 Same codebase as the receiver: one Flutter project, two faces (the phone UI
-boots automatically on Android). Without an `android/key.properties` file the
-release APK is debug-signed — fine for sideloading; CI stages a cached keystore
-so successive CI builds keep one stable signature.
+boots automatically on Android). Without an `android/key.properties` file
+the release APK is debug-signed — fine for sideloading. CI signs with the
+release keystore from the GitHub Secrets when they are set (see the note
+above); otherwise it falls back to a throwaway key and APK updates need a
+one-time uninstall.
 
 ## Portable edition — run
 
@@ -143,7 +177,7 @@ The dashboard should say **"vJoy device 1 acquired"** and **"keyboard hook
 active"**. To connect your phone: enable the phone controller in the
 Settings tab, scan the QR code, drive.
 
-Self-check: `python tests\test_ringx.py` — 119 checks, runs on any OS with
+Self-check: `python tests\test_ringx.py` — 124 checks, runs on any OS with
 plain Python 3. The app's Dart tests run with `cd app && flutter test`.
 
 ## Features
@@ -172,7 +206,9 @@ plain Python 3. The app's Dart tests run with `cd app && flutter test`.
   5/6, L3/R3 7/8, LB/RB 9/10, GUIDE 11, A/B/X/Y 12–15 — see
   `app/lib/core/button_ids.dart`), so the Gamepad layout lines up 1:1.
   Numbers 16–128 have no X360 equivalent: they stay vJoy-only (the Racing
-  and Truck layouts keep their historical vJoy numbers there).
+  and Truck layouts keep their historical vJoy numbers there) — while the
+  pad is active the phone dims and disables those controls so taps
+  visibly go nowhere instead of failing silently.
 - **Custom axes** — every fader can drive `ax1`–`ax4` instead of throttle or
   brake. The receiver maps them onto the vJoy axes the pedals left free
   (Rx/Ry/Rz/Slider0 on a standard 8-axis device), and `ax1`/`ax2` also drive
@@ -231,7 +267,7 @@ RingX/
 ├── portable/            Python portable edition (stdlib only)
 │   ├── ringx_app/       engine, shaper, hook, ws server + discovery,
 │   │                    QR pairing code, phone.html
-│   └── tests/           119-check self-test suite
+│   └── tests/           124-check self-test suite
 ├── installer/           RingX.iss — Inno Setup installer script
 └── .github/workflows/   CI: tests + Windows installer + Android APK
 ```

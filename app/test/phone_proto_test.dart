@@ -100,11 +100,13 @@ void main() {
       const plain = PhoneStateMsg(
           steer: 0, throttle: 0, brake: 0, buttons: {});
       expect(plain.encode(), isNot(contains('"ax"')));
-      // Junk entries are dropped, over-long lists cut to four.
+      // Junk entries keep their index (read as 0.0) and over-long lists
+      // are cut to four — skipping would shift ax3's value onto ax1
+      // (issue #3 round 3 (ii)5).
       final junk = PhoneMsg.tryDecode(
               '{"t":"state","s":0,"th":0,"br":0,"bt":[],"ax":["a",null,5,0.2,7]}')!
           as PhoneStateMsg;
-      expect(junk.aux, [1.0, 0.2]);
+      expect(junk.aux, [0.0, 0.0, 1.0, 0.2]);
       // A non-list ax field reads as no custom axes at all.
       final notList = PhoneMsg.tryDecode(
           '{"t":"state","s":0,"th":0,"br":0,"bt":[],"ax":"junk"}')!

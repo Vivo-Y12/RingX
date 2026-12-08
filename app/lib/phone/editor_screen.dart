@@ -56,6 +56,10 @@ class _EditorScreenState extends State<EditorScreen> {
   // rotation, the pointer's angle around the element center last event.
   (int, int)? _dragCorner; // width/height signs: (-1,-1)..(1,1)
   double _lastRotateDeg = 0; // pointer angle around the pivot, degrees
+  // Accumulated pointer rotation since the drag began — base.rot is the
+  // snapshot from drag start, so per-event deltas must add up here, not to
+  // the base (issue #3 round 3 (i)1: rotation snapped back every update).
+  double _rotAccum = 0;
   Offset? _rotatePivot; // element center in canvas pixels
 
   static const _gridStep = 1 / 24;
@@ -527,6 +531,7 @@ class _EditorScreenState extends State<EditorScreen> {
     // cannot serve as a stable coordinate space — the canvas can.
     _rotatePivot = Offset(base.x * canvas.width, base.y * canvas.height);
     _lastRotateDeg = _angleFromPivot(_dragStartLocal);
+    _rotAccum = 0;
   }
 
   /// A global pointer position translated into the canvas Stack's frame —
@@ -643,7 +648,10 @@ class _EditorScreenState extends State<EditorScreen> {
     if (delta > 180) delta -= 360;
     if (delta < -180) delta += 360;
     _lastRotateDeg = now;
-    var deg = base.rot + delta;
+    // Accumulate: base.rot is the drag-start snapshot and never moves
+    // during the gesture, so the live angle is start + total pointer turn.
+    _rotAccum += delta;
+    var deg = base.rot + _rotAccum;
     if (_snapOn) deg = (deg / 15).roundToDouble() * 15;
     while (deg > 180) {
       deg -= 360;

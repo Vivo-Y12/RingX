@@ -48,4 +48,37 @@ void main() {
         .firstWhere((e) => e.label == 'HORN');
     expect(freshHorn.button, greaterThan(15));
   });
+
+  test('old installs get the factory-numbers offer, fresh ones do not', () async {
+    final oldRacing = {
+      'name': 'Racing',
+      'pages': [
+        {
+          'name': 'Drive',
+          'elements': [
+            {'kind': 'button', 'x': 0.14, 'y': 0.42, 'label': 'HORN', 'button': 1},
+          ],
+        },
+      ],
+    };
+    // An install carried over from before the renumber: saved list, no
+    // schema marker yet → the one-time reset offer arms (iii)3).
+    SharedPreferences.setMockInitialValues({
+      'ringx.templates': jsonEncode([oldRacing]),
+    });
+    final old = TemplatePrefs();
+    await old.load();
+    expect(old.factoryNumbersOffer, isTrue,
+        reason: 'pre-schema installs are the offer audience');
+    // Re-loading must not re-arm: the marker is set now.
+    final again = TemplatePrefs();
+    await again.load();
+    expect(again.factoryNumbersOffer, isFalse);
+
+    // Fresh install: no saved list → presets seed, no offer.
+    SharedPreferences.setMockInitialValues({});
+    final fresh = TemplatePrefs();
+    await fresh.load();
+    expect(fresh.factoryNumbersOffer, isFalse);
+  });
 }

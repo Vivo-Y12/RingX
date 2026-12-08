@@ -351,6 +351,9 @@
     var p = f.querySelector("p");
     p.innerHTML = "Pairing code wrong or changed.<br>" +
         "Enter the code shown under the PC's QR:";
+    // Hand the keyboard to the code field — the address is usually right.
+    var c = document.getElementById("code");
+    if (c) { c.focus(); c.select(); }
   }
   function dot(ok) {
     document.getElementById("dot").classList.toggle("ok", !!ok);
@@ -411,7 +414,12 @@
   // ---------- boot ----------
   resize();
   setTimeout(resize, 60);            // after real layout settles
-  if (location.protocol.startsWith("http") && location.host) {
+  // Auto-connect only when the page arrived pre-paired (the receiver
+  // injects the live token for ?tk= callers). A tokenless serve — anyone
+  // else on the LAN — opens the form with the address prefilled; the
+  // pairing code is typed once, like the app's manual entry (issue #3
+  // round 3 (ii)1).
+  if (location.protocol.startsWith("http") && location.host && TOKEN) {
     connect((location.protocol === "https:" ? "wss://" : "ws://")
             + location.host + "/ws");
   } else {
@@ -423,7 +431,9 @@
     if (savedT) TOKEN = savedT;   // remembered pairing code (file:// page)
     var f = document.getElementById("form");
     f.classList.add("show");
-    if (saved) {
+    if (location.host) {
+      document.getElementById("ip").value = location.host;
+    } else if (saved) {
       document.getElementById("ip").value = saved;
       if (savedT) connect("ws://" + saved + "/ws");   // try the last PC straight away
     }

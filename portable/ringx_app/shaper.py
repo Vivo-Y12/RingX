@@ -4,13 +4,18 @@ Turns on/off key state into a ramped, curved, deadzone-safe output value.
 Pure logic, no Windows dependencies — unit tested in tests/.
 """
 
+import math
+
 CURVES = ("linear", "smooth", "aggressive")
 
 
 def _clamp_int(v, lo, hi, fallback):
     try:
         i = int(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        # int(float('inf')) raises OverflowError — json.loads accepts the
+        # literal, so a hostile profile never survives into a range (issue
+        # #3 round 3 (ii)4).
         return fallback
     return lo if i < lo else hi if i > hi else i
 
@@ -18,7 +23,9 @@ def _clamp_int(v, lo, hi, fallback):
 def _clamp_float(v, lo, hi, fallback):
     try:
         f = float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        return fallback
+    if not math.isfinite(f):
         return fallback
     return lo if f < lo else hi if f > hi else f
 

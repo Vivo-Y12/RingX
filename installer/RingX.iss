@@ -16,7 +16,7 @@
 ;     (optional — for the Xbox 360 controller emulation; same rule)
 
 #define MyAppName "RingX"
-#define MyAppVersion "0.5.1"
+#define MyAppVersion "0.5.2"
 #define MyAppPublisher "RingX Project"
 #define MyAppExeName "ringx.exe"
 #define MyAppURL "https://github.com/Vivo-Y12/RingX"

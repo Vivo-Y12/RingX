@@ -3,6 +3,7 @@ buttons -> vJoy device. Owns live state; the UI drives the loop and reads
 the getters. UI-free so it can be tested headless with a fake Vjoy.
 """
 
+import math
 import time
 
 from .keyhook import KeyHook
@@ -34,11 +35,18 @@ AUX_CANDIDATES = {
 PHONE_STALE_S = 0.5
 
 
-def _clamp01(v):
+def _finite(v, default=0.0):
+    """float(v) with NaN/inf rejected (json.loads accepts both literals) —
+    invalid numbers read as the neutral default (issue #3 round 3 (ii)4)."""
     try:
         f = float(v)
     except (TypeError, ValueError):
-        return 0.0
+        return default
+    return f if math.isfinite(f) else default
+
+
+def _clamp01(v):
+    f = _finite(v)
     return 0.0 if f < 0 else 1.0 if f > 1 else f
 
 
@@ -59,6 +67,11 @@ class Engine:
         self.aux_ranges = {}  # "ax1".."ax4" -> (min, max)
         self.held = set()
         self.pressed_buttons = set()
+        # Per-source button claims: the device write is the union, so a
+        # phone release can never cancel a button the keyboard still
+        # holds, and vice versa (issue #3 round 3 (ii)3, receiver-app
+        # parity).
+        self._kb_buttons = set()
         self.recent_keys = []
         self._shapers = {a: AxisShaper() for a in AXES}
         # Phone controller state (fed by the WS server via on_phone_event).
@@ -172,20 +185,27 @@ class Engine:
         if self.enabled and self.acquired:
             for b in self.profile.bindings:
                 if b.vk == vk and b.act == "button":
-                    self._set_button(b.button, down)
+                    if down:
+                        self._kb_buttons.add(b.button)
+                    else:
+                        self._kb_buttons.discard(b.button)
+                    self._refresh_button(b.button)
 
     def set_enabled(self, value):
         if self.enabled == value:
             return
         self.enabled = value
         if not value:
+            # Mapping off drops every source's claim (receiver-app parity).
+            self._kb_buttons.clear()
+            self._phone_buttons.clear()
             for btn in list(self.pressed_buttons):
-                self._set_button(btn, False)
+                self._refresh_button(btn)
         else:
             # Buttons already held on the phone (if it is live) come through.
             if self._phone_fresh():
                 for btn in sorted(self._phone_buttons):
-                    self._set_button(btn, True)
+                    self._refresh_button(btn)
         self._push_stat()
 
     # ---- phone controller --------------------------------------------------
@@ -210,13 +230,18 @@ class Engine:
             self._phone["brake"] = 0.0
             self._phone["aux"] = [0.0, 0.0, 0.0, 0.0]
             self._release_phone_buttons()
+            # Reset the shapers too and write their neutral output now —
+            # the last phone angle would otherwise keep riding vJoy until
+            # the keyboard ramp eases it off (issue #3 round 3 (ii)6).
+            for s in self._shapers.values():
+                s.reset()
+            self._write_axes()
 
     def _apply_phone_state(self, msg):
-        try:
-            steer = float(msg.get("s", 0))
-        except (TypeError, ValueError):
-            steer = 0.0
-        steer = max(-1.0, min(1.0, steer))
+        # NaN/inf never reach the shapers (json.loads accepts the literals,
+        # and NaN steering would clamp to full-right) — invalid numbers
+        # read as neutral (issue #3 round 3 (ii)4).
+        steer = max(-1.0, min(1.0, _finite(msg.get("s", 0))))
         self._phone["steer"] = steer
         self._phone["throttle"] = _clamp01(msg.get("th"))
         self._phone["brake"] = _clamp01(msg.get("br"))
@@ -241,17 +266,30 @@ class Engine:
                 # other button land on their own vJoy button.
                 if 1 <= n <= 128:
                     buttons.add(n)
-        if self.enabled and self.acquired:
-            for btn in buttons - self._phone_buttons:
-                self._set_button(btn, True)
-            for btn in self._phone_buttons - buttons:
-                self._set_button(btn, False)
+        affected = buttons | self._phone_buttons
         self._phone_buttons = buttons
+        if self.enabled and self.acquired:
+            for btn in affected:
+                self._refresh_button(btn)
 
     def _release_phone_buttons(self):
-        for btn in list(self._phone_buttons):
-            self._set_button(btn, False)
+        affected = self._phone_buttons
         self._phone_buttons = set()
+        for btn in affected:
+            self._refresh_button(btn)
+
+    def _refresh_button(self, button):
+        """One device write from the union of both sources — a release
+        from one side cannot cancel a press the other still holds (issue
+        #3 round 3 (ii)3)."""
+        if self.vjoy is None or not self.acquired:
+            return
+        want = button in self._kb_buttons or button in self._phone_buttons
+        if want == (button in self.pressed_buttons):
+            return
+        self.vjoy.set_btn(want, self.profile.device_id, button)
+        self.pressed_buttons.add(button) if want \
+            else self.pressed_buttons.discard(button)
 
     def _phone_fresh(self):
         return time.monotonic() < self._phone["fresh_until"]
@@ -273,21 +311,16 @@ class Engine:
         if self.phone_link is not None:
             self.phone_link.send_stat(self.enabled)
 
-    def _set_button(self, button, pressed):
-        if self.vjoy is None or not self.acquired:
-            return
-        self.vjoy.set_btn(pressed, self.profile.device_id, button)
-        self.pressed_buttons.add(button) if pressed \
-            else self.pressed_buttons.discard(button)
-
     def center_reset(self):
         self._reset_outputs()
         if self.vjoy is not None and self.acquired:
             self.vjoy.reset(self.profile.device_id)
 
     def _reset_outputs(self):
+        self._kb_buttons.clear()
+        self._phone_buttons.clear()
         for btn in list(self.pressed_buttons):
-            self._set_button(btn, False)
+            self._refresh_button(btn)
         for s in self._shapers.values():
             s.reset()
         self._write_axes()

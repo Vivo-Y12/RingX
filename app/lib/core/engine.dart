@@ -271,7 +271,12 @@ class MapperEngine extends ChangeNotifier {
     profile = next;
     if (next.deviceId != old.deviceId) _applyDevice();
     if (next.tickMs != old.tickMs) _restartTimer();
-    if (next.x360Enabled != old.x360Enabled) _applyX360();
+    if (next.x360Enabled != old.x360Enabled) {
+      _applyX360();
+      // The phone dims its vJoy-only controls on this flag — tell a live
+      // one the pad just plugged in/out (issue #3 round 3 (iii)4).
+      _broadcastStat();
+    }
     if (next.phoneEnabled != old.phoneEnabled) {
       next.phoneEnabled ? unawaited(_startPhone()) : unawaited(_stopPhone());
     } else if (next.phonePort != old.phonePort) {
@@ -391,7 +396,14 @@ class MapperEngine extends ChangeNotifier {
     _enabled = value;
     if (!_enabled) _releaseAllButtons();
     notifyListeners();
-    _phoneLink?.send(StatMsg(enabled: value));
+    _broadcastStat();
+  }
+
+  /// One stat frame to the connected phone: mapping state + whether the
+  /// X360 pad is live (the phone dims vJoy-only controls on it — issue #3
+  /// round 3 (iii)4).
+  void _broadcastStat() {
+    _phoneLink?.send(StatMsg(enabled: _enabled, x360: _x360 != null));
   }
 
   /// Union-writes one button: down while EITHER source (keyboard, phone)
@@ -562,7 +574,7 @@ class MapperEngine extends ChangeNotifier {
         // Confirm the pairing at once: the phone waits for this stat
         // before swapping to the controller, so a wrong code can never
         // flash the driving screen open-and-closed (issue #3 (i)2).
-        link.send(StatMsg(enabled: _enabled));
+        _broadcastStat();
       } else {
         // Confirmed disconnect: release the buttons AND neutralize the
         // analog state at once — waiting for the 500 ms freshness timeout
@@ -577,6 +589,12 @@ class MapperEngine extends ChangeNotifier {
         }
         _phoneLastSeenMs = -100000; // stale immediately
         _releasePhoneButtons();
+        // Reset the shapers too and write their neutral output now: the
+        // last shaped angle would otherwise keep riding vJoy until the
+        // keyboard ramp eases it back (issue #3 round 3 (ii)6).
+        for (final s in _shapers.values) {
+          s.reset();
+        }
         final aux = auxOut;
         _writeAxes(aux);
         _updateX360(aux);
@@ -612,6 +630,13 @@ class MapperEngine extends ChangeNotifier {
       _phoneAuxActive[i] = false;
     }
     _releasePhoneButtons();
+    // Same rule as a phone disconnect: neutralize the shaped output now
+    // (issue #3 round 3 (ii)6).
+    for (final s in _shapers.values) {
+      s.reset();
+    }
+    _writeAxes();
+    _updateX360();
     await _discovery?.stop();
     _discovery = null;
     final link = _phoneLink;

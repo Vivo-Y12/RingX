@@ -116,10 +116,13 @@ final class PhoneStateMsg extends PhoneMsg {
     };
     final tk = json['tk'];
     final rawAx = json['ax'];
+    // Index-preserving: a junk entry in the middle reads as 0.0, NOT as
+    // "skip" — skipping shifts later faders onto the wrong axis (ax2's
+    // value landing on ax1, issue #3 round 3 (ii)5).
     final aux = <double>[
       if (rawAx is List)
         for (var i = 0; i < rawAx.length && i < 4; i++)
-          if (rawAx[i] is num) _clamp(rawAx[i], 0.0, 1.0),
+          rawAx[i] is num ? _clamp(rawAx[i], 0.0, 1.0) : 0.0,
     ];
     return PhoneStateMsg(
       steer: _clamp(_num(json['s']), -1.0, 1.0),
@@ -143,20 +146,32 @@ final class ToggleMsg extends PhoneMsg {
   Map<String, dynamic> toJson() => const {'t': 'toggle'};
 }
 
-/// PC -> Phone: mapping state push (sent whenever it flips).
+/// PC -> Phone: mapping state push (sent whenever it flips). The optional
+/// [x360] flag tells the phone the Xbox 360 pad is live — controls bound
+/// to buttons above 15 have no X360 equivalent, so the phone dims them
+/// instead of letting taps die silently (issue #3 round 3 (iii)4). Absent
+/// on older receivers: reads as false.
 final class StatMsg extends PhoneMsg {
-  const StatMsg({required this.enabled});
+  const StatMsg({required this.enabled, this.x360 = false});
 
   final bool enabled;
+
+  /// True while the ViGEm X360 target carries the output alongside vJoy.
+  final bool x360;
 
   @override
   PhoneMsgKind get kind => PhoneMsgKind.stat;
 
   @override
-  Map<String, dynamic> toJson() => {'t': 'stat', 'enabled': enabled};
+  Map<String, dynamic> toJson() =>
+      {'t': 'stat', 'enabled': enabled, 'x360': x360};
 
   static StatMsg? fromJson(Map<String, dynamic> json) =>
-      json['enabled'] is bool ? StatMsg(enabled: json['enabled'] as bool) : null;
+      json['enabled'] is bool
+          ? StatMsg(
+              enabled: json['enabled'] as bool,
+              x360: json['x360'] is bool ? json['x360'] as bool : false)
+          : null;
 }
 
 /// Phone -> PC right after connecting: who is calling. [token] carries the

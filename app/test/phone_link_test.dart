@@ -93,15 +93,25 @@ void main() {
       expect(received.length, greaterThan(nBefore));
       expect(link.connected, isTrue);
 
-      // --- plain GET / serves the fallback page (token injected) ---------
-      final http = await HttpClient().getUrl(
+      // --- the page: live token only for ?tk= callers ---------------------
+      // A plain GET from any LAN device must not read the pairing code
+      // (issue #3 round 3 (ii)1)); presenting the token swaps it in.
+      final bare = await HttpClient().getUrl(
           Uri.parse('http://127.0.0.1:$port/'));
-      final resp = await http.close();
-      expect(resp.statusCode, 200);
-      final body = await resp.transform(utf8.decoder).join();
-      expect(body, contains('phone'));
-      expect(body, isNot(contains('__RINGX_TOKEN__')));
-      expect(body, contains(link.pairingToken));
+      final bareResp = await bare.close();
+      expect(bareResp.statusCode, 200);
+      final bareBody = await bareResp.transform(utf8.decoder).join();
+      expect(bareBody, contains('phone'));
+      expect(bareBody, isNot(contains('__RINGX_TOKEN__')));
+      expect(bareBody, isNot(contains(link.pairingToken)),
+          reason: 'tokenless GET must not leak the live pairing code');
+
+      final authed = await HttpClient().getUrl(
+          Uri.parse('http://127.0.0.1:$port/?tk=${link.pairingToken}'));
+      final authedResp = await authed.close();
+      expect(authedResp.statusCode, 200);
+      final authedBody = await authedResp.transform(utf8.decoder).join();
+      expect(authedBody, contains(link.pairingToken));
 
       await sub.cancel();
       await csub.cancel();

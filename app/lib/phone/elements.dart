@@ -1565,6 +1565,14 @@ class _PrndWidgetState extends State<PrndWidget> {
 
   @override
   void dispose() {
+    // A tap whose 150 ms release is still pending must not die with the
+    // widget — the generation bump cancels the timer, so release the held
+    // gear here or the button stays pressed on the PC (issue #3 round 3
+    // (i)4). Release only: the press already went out when it happened.
+    final held = _heldGear;
+    if (held >= 0) {
+      widget.onButton((widget.baseButton + held, false));
+    }
     _generation++;
     super.dispose();
   }
