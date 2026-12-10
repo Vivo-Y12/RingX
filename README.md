@@ -41,7 +41,7 @@ in the cloud. Get the results:
 1. Open this repo on GitHub → **Actions** tab → click the latest **Build RingX** run.
 2. Scroll to **Artifacts** at the bottom of the run page.
 3. Download:
-   - `RingX-setup-windows` — one-click installer (`RingX-Setup-0.5.2.exe`),
+   - `RingX-setup-windows` — one-click installer (`RingX-Setup-0.5.3.exe`),
      with an optional bundled vJoy driver install
    - `RingX-controller-android` — the phone controller APK (install it on
      any Android 7+ phone; allow "unknown sources" sideloading once)
@@ -85,8 +85,9 @@ Everything on the phone screen is a freely arranged element:
   sets position, size, rotation, opacity, label, button number, stick side,
   fader axis and per-element skin.
 - **Undo/redo** covers every change; pages and templates get their own menu
-  (top-right checklist icon): add / rename / delete pages, rename /
-  duplicate / reset / export / import templates.
+  (top-right checklist icon): add / rename / delete pages, new / rename /
+  duplicate / reset / export / import templates. Every menu and sheet
+  scrolls, so nothing hides below the screen edge on landscape phones.
 
 The controller shows a one-time tip pointing at this menu the first time it
 connects.
@@ -145,7 +146,7 @@ python tool\make_icon.py          # generates windows\runner\resources\app_icon.
 flutter pub get
 flutter run -d windows           # dev
 flutter build windows --release  # ringx.exe under build\windows\x64\runner\Release
-iscc ..\installer\RingX.iss      # optional: RingX-Setup-0.5.2.exe in ..\dist
+iscc ..\installer\RingX.iss      # optional: RingX-Setup-0.5.3.exe in ..\dist
 ```
 
 Requires Flutter stable with the "Desktop development with C++" Visual Studio
@@ -177,7 +178,7 @@ The dashboard should say **"vJoy device 1 acquired"** and **"keyboard hook
 active"**. To connect your phone: enable the phone controller in the
 Settings tab, scan the QR code, drive.
 
-Self-check: `python tests\test_ringx.py` — 124 checks, runs on any OS with
+Self-check: `python tests\test_ringx.py` — 135 checks, runs on any OS with
 plain Python 3. The app's Dart tests run with `cd app && flutter test`.
 
 ## Features
@@ -267,7 +268,7 @@ RingX/
 ├── portable/            Python portable edition (stdlib only)
 │   ├── ringx_app/       engine, shaper, hook, ws server + discovery,
 │   │                    QR pairing code, phone.html
-│   └── tests/           124-check self-test suite
+│   └── tests/           135-check self-test suite
 ├── installer/           RingX.iss — Inno Setup installer script
 └── .github/workflows/   CI: tests + Windows installer + Android APK
 ```

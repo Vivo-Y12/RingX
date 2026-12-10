@@ -149,6 +149,10 @@ class MapperEngine extends ChangeNotifier {
     _applyDevice();
     _vigem = Vigem.tryOpen();
     _applyX360();
+    // The X360 pad may have come or gone with the rescan — a live phone
+    // needs the fresh flag or its vJoy-only dimming goes stale (issue #3
+    // round 4 (ii)4).
+    _broadcastStat();
     notifyListeners();
   }
 
@@ -559,6 +563,10 @@ class MapperEngine extends ChangeNotifier {
 
   Future<void> _startPhone() async {
     if (_phoneLink != null) return;
+    // A port change restarts the link even while the server is OFF —
+    // without this guard that path started the server while the
+    // dashboard switch still read OFF (issue #3 round 4 (ii)2).
+    if (!profile.phoneEnabled) return;
     final link = PhoneLink(pageLoader: _phonePageLoader);
     final (ok, err) = await link.start(profile.phonePort);
     if (!ok) {

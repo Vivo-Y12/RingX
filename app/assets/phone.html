@@ -50,6 +50,7 @@
       border:2px solid var(--edge); background:var(--card); color:var(--muted);
       font-weight:800; font-size:clamp(14px, 3vw, 18px); }
   .btn.on { background:var(--amber); color:#14161B; border-color:var(--amber); }
+  .btn.dim { opacity:.3; pointer-events:none; }
 
   /* ---- connect form (file:// mode) ---- */
   #form { position:absolute; inset:0; background:var(--bg); display:none;
@@ -128,7 +129,7 @@
 (function () {
   var MAXA = 135 * Math.PI / 180;      // full wheel lock = 135 degrees
   var state = { steer: 0, thr: 0, brk: 0, btns: {} };
-  var mapped = false, ws = null, wsUrl = null, retries = 0;
+  var mapped = false, x360 = false, ws = null, wsUrl = null, retries = 0;
   var tiltOn = false, tiltZero = null, tiltOk = false;
   var spring = null;
   // Pairing token. The PC swaps the placeholder for its live code when it
@@ -301,6 +302,20 @@
     m.textContent = mapped ? "MAP ON" : "MAP OFF";
     m.classList.toggle("on", mapped);
   }
+  // Xbox 360 pad live: buttons 1-4 carry its d-pad (up/right/down/left),
+  // so tapping them steers the car instead of pressing a vJoy button.
+  // Dim them and stop the taps, like the app does for its 16+ controls
+  // (issue #3 round 4 (iii)1). Absent flag on old receivers reads false.
+  function setX360(on) {
+    if (x360 === !!on) return;
+    x360 = !!on;
+    var btns = document.querySelectorAll(".btn[data-b]");
+    for (var i = 0; i < btns.length; i++) {
+      var n = +btns[i].getAttribute("data-b");
+      btns[i].classList.toggle("dim", x360 && n >= 1 && n <= 4);
+    }
+    if (x360) flash("Xbox 360 pad: buttons 1-4 act as its d-pad");
+  }
 
   // ---------- connection ----------
   function connect(url) {
@@ -314,7 +329,7 @@
     };
     ws.onmessage = function (m) {
       var d = null; try { d = JSON.parse(m.data); } catch (e) { return; }
-      if (d && d.t === "stat") setMap(d.enabled);
+      if (d && d.t === "stat") { setMap(d.enabled); setX360(d.x360); }
     };
     ws.onclose = function (e) {
       dot(false);

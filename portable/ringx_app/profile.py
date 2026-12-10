@@ -28,7 +28,10 @@ DEFAULT_AXIS = {
 def _clamp_int(v, lo, hi, fallback):
     try:
         i = int(v)
-    except (TypeError, ValueError):
+    # OverflowError: int(float('inf')) — json.loads accepts the 1e999
+    # literal, and a hand-edited profile must load with defaults, not
+    # crash the startup (issue #3 round 4 (i)5).
+    except (TypeError, ValueError, OverflowError):
         return fallback
     return lo if i < lo else hi if i > hi else i
 

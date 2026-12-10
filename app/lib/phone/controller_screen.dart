@@ -102,6 +102,13 @@ class _ControllerScreenState extends State<ControllerScreen> {
 
   @override
   void dispose() {
+    // Leaving the controller while still paired must not leave the last
+    // frame riding the PC until its 500 ms freshness timeout: one neutral
+    // state releases every held button and zeroes the analog axes right
+    // away (issue #3 round 4 (ii)6).
+    if (phoneSession.connected) {
+      phoneSession.sendStateWs(0, 0, 0, const {});
+    }
     phoneSession.removeListener(_onSession);
     templatePrefs.removeListener(_onTemplatesChanged);
     _tiltSub?.cancel();
@@ -333,18 +340,11 @@ class _ControllerScreenState extends State<ControllerScreen> {
   /// Elements whose vJoy numbers ride above the X360 face set (1..15) —
   /// X360 carries only 1..15, so while that pad is live these controls
   /// have nothing to reach and dim instead of dying silently (issue #3
-  /// round 3 (iii)4). Multi-button elements emit a contiguous range from
-  /// their base, so the base decides.
-  static bool _isVjoyOnly(TplElement e) => switch (e.kind) {
-        ElKind.prnd ||
-        ElKind.dpad ||
-        ElKind.shift ||
-        ElKind.rocker ||
-        ElKind.toggle ||
-        ElKind.button =>
-          e.button > 15,
-        _ => false,
-      };
+  /// round 3 (iii)4). The check covers the element's WHOLE button run:
+  /// a d-pad or PRND starting at 14 claims 14..17 and its tail is dead
+  /// even though the base fits (issue #3 round 4 (i)6).
+  static bool _isVjoyOnly(TplElement e) =>
+      e.button + e.buttonSpan - 1 > 15;
 
   @override
   Widget build(BuildContext context) {
@@ -584,39 +584,46 @@ class _ControllerScreenState extends State<ControllerScreen> {
     final action = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: kSurface,
+      // isScrollControlled + SingleChildScrollView: nine dense tiles are
+      // taller than a landscape phone (≈360 dp) — the clipped sheet hid
+      // "Edit layout" / "Switch template" completely, which read as "the
+      // option doesn't exist" (issue #3 round 4 (iv)1, (iv)2).
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
       builder: (sheet) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Padding(padding: EdgeInsets.all(10)),
-            _menuTile(Icons.screen_rotation, 'Tilt steering',
-                trailing: Switch(value: _tiltOn, onChanged: _toggleTilt)),
-            _menuTile(Icons.straighten, 'Re-center tilt',
-                onTap: () => _tiltZero = _tiltRawX),
-            _menuTile(Icons.upgrade, 'Tilt pedals (tilt = gas/brake)',
-                trailing: Switch(value: _pedalsOn, onChanged: _togglePedals)),
-            _menuTile(Icons.vertical_align_center, 'Re-center pedals',
-                onTap: () => _pedalZero = _pedalRawY),
-            const Divider(color: kLine),
-            _menuTile(Icons.tune, 'Calibration & steering setup',
-                onTap: () => Navigator.of(sheet).pop('cal')),
-            _menuTile(Icons.edit_outlined, 'Edit layout', onTap: () {
-              Navigator.of(sheet).pop('edit');
-            }),
-            _menuTile(Icons.dashboard_outlined, 'Switch template', onTap: () {
-              Navigator.of(sheet).pop('templates');
-            }),
-            _menuTile(Icons.send_outlined, 'Send template to PC', onTap: () {
-              Navigator.of(sheet).pop('send');
-            }),
-            const Divider(color: kLine),
-            _menuTile(Icons.link_off, 'Disconnect', onTap: () {
-              Navigator.of(sheet).pop('disconnect');
-            }),
-            const Padding(padding: EdgeInsets.all(10)),
-          ],
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Padding(padding: EdgeInsets.all(10)),
+              _menuTile(Icons.screen_rotation, 'Tilt steering',
+                  trailing: Switch(value: _tiltOn, onChanged: _toggleTilt)),
+              _menuTile(Icons.straighten, 'Re-center tilt',
+                  onTap: () => _tiltZero = _tiltRawX),
+              _menuTile(Icons.upgrade, 'Tilt pedals (tilt = gas/brake)',
+                  trailing: Switch(value: _pedalsOn, onChanged: _togglePedals)),
+              _menuTile(Icons.vertical_align_center, 'Re-center pedals',
+                  onTap: () => _pedalZero = _pedalRawY),
+              const Divider(color: kLine),
+              _menuTile(Icons.tune, 'Calibration & steering setup',
+                  onTap: () => Navigator.of(sheet).pop('cal')),
+              _menuTile(Icons.edit_outlined, 'Edit layout', onTap: () {
+                Navigator.of(sheet).pop('edit');
+              }),
+              _menuTile(Icons.dashboard_outlined, 'Switch template', onTap: () {
+                Navigator.of(sheet).pop('templates');
+              }),
+              _menuTile(Icons.send_outlined, 'Send template to PC', onTap: () {
+                Navigator.of(sheet).pop('send');
+              }),
+              const Divider(color: kLine),
+              _menuTile(Icons.link_off, 'Disconnect', onTap: () {
+                Navigator.of(sheet).pop('disconnect');
+              }),
+              const Padding(padding: EdgeInsets.all(10)),
+            ],
+          ),
         ),
       ),
     );

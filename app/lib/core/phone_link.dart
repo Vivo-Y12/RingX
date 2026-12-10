@@ -25,6 +25,13 @@ class PhoneLink {
   StreamSubscription? _httpSub;
   StreamSubscription? _clientSub;
 
+  /// A freshly upgraded socket that has not proved the pairing token yet.
+  /// It owns no session slot: an unauthed connection must not block the
+  /// real phone for the whole auth window, and its death is not a
+  /// disconnect event (issue #3 round 4 (ii)3).
+  WebSocket? _pending;
+  StreamSubscription? _pendingSub;
+
   /// UDP fast-input channel: same port number as the HTTP/WS server.
   RawDatagramSocket? _udp;
   StreamSubscription? _udpSub;
@@ -127,6 +134,19 @@ class PhoneLink {
   }
 
   Future<void> stop() async {
+    // An unauthed pending socket goes down with the server — quietly,
+    // like everywhere else (issue #3 round 4 (ii)3).
+    await _pendingSub?.cancel();
+    _pendingSub = null;
+    final pending = _pending;
+    _pending = null;
+    try {
+      pending?.close(1001);
+    } on StateError catch (_) {
+      // already closed
+    } on SocketException catch (_) {
+      // peer vanished
+    }
     await _clientSub?.cancel();
     _clientSub = null;
     final client = _client;
@@ -251,6 +271,21 @@ class PhoneLink {
     }
   }
 
+  /// Closes and forgets the unauthed pending socket. It never was a phone,
+  /// so this is NOT a disconnect event — that is the whole point of the
+  /// pending slot (issue #3 round 4 (ii)3).
+  void _dropPending([int code = 4001, String reason = 'replaced']) {
+    final pending = _pending;
+    _pending = null;
+    _pendingSub?.cancel();
+    _pendingSub = null;
+    if (pending != null) {
+      try {
+        pending.close(code, reason);
+      } on StateError catch (_) {}
+    }
+  }
+
   void _attach(WebSocket ws) {
     if (_client != null) {
       // One phone at a time — mirrors the Python server (close 1008).
@@ -259,22 +294,25 @@ class PhoneLink {
       } on StateError catch (_) {}
       return;
     }
-    _client = ws;
+    // An unauthed pending socket never proved a pairing code — replace it
+    // so a stray connection cannot squat the pairing window and lock the
+    // real phone out for the whole authTimeout (issue #3 round 4 (ii)3).
+    if (_pending != null) _dropPending();
+    _pending = ws;
     // Detect dead phones quickly: server-side pings every 5 s.
     ws.pingInterval = const Duration(seconds: 5);
-    var authed = false;
     Timer? authDeadline;
     void reject(String reason) {
       authDeadline?.cancel();
-      try {
-        ws.close(4001, reason);
-      } on StateError catch (_) {}
-      _detach();
+      // Still the pending socket: drop it (which closes 4001). Replaced
+      // sockets were already closed by their replacement.
+      if (_pending == ws) _dropPending(4001, reason);
     }
     authDeadline = Timer(authTimeout, () {
-      if (!authed) reject('pairing timeout');
+      if (_pending == ws) reject('pairing timeout');
     });
-    _clientSub = ws.listen(
+    late final StreamSubscription sub;
+    sub = ws.listen(
       (data) {
         if (data is! String || data.length > 4096) {
           // Binary frames and oversized payloads are ignored (junk guard,
@@ -283,13 +321,17 @@ class PhoneLink {
         }
         final msg = PhoneMsg.tryDecode(data);
         if (msg == null) return;
-        if (!authed) {
+        if (_pending == ws) {
           // The first frame must be a hello carrying the current pairing
           // token — anything else (old builds, wrong code, state-first
           // clients) is refused exactly like a tokenless UDP datagram.
           if (msg is HelloMsg && msg.token == _wsToken) {
-            authed = true;
             authDeadline?.cancel();
+            // Promote: only a proven pairing owns the client slot.
+            _pending = null;
+            _pendingSub = null;
+            _client = ws;
+            _clientSub = sub;
             phoneName = msg.name;
             // Rotate the UDP session token and tell the phone the fast
             // channel. Phones without UDP support ignore this and stay on
@@ -306,18 +348,29 @@ class PhoneLink {
           }
           return;
         }
-        _events.add(msg);
+        if (_client == ws) _events.add(msg);
       },
       onDone: () {
         authDeadline?.cancel();
-        _detach();
+        if (_pending == ws) {
+          // The socket died before proving a pairing: quiet cleanup, no
+          // disconnect event.
+          _dropPending(1000, 'closed before hello');
+          return;
+        }
+        if (_client == ws) _detach();
       },
       onError: (_) {
         authDeadline?.cancel();
-        _detach();
+        if (_pending == ws) {
+          _dropPending(1000, 'closed before hello');
+          return;
+        }
+        if (_client == ws) _detach();
       },
       cancelOnError: true,
     );
+    _pendingSub = sub;
   }
 
   void _detach() {

@@ -20,6 +20,7 @@ import socket
 import socketserver
 import struct
 import threading
+from urllib.parse import parse_qs
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_PAYLOAD = 4096
@@ -94,9 +95,13 @@ class _Handler(socketserver.StreamRequestHandler):
             # already present it (?tk=…, the QR audience). Anyone else on
             # the LAN gets the tokenless page — the form with the
             # pairing-code field — so a plain GET cannot read the code the
-            # WebSocket gate enforces (issue #3 round 3 (ii)1).
+            # WebSocket gate enforces (issue #3 round 3 (ii)1). Parsed as a
+            # real query parameter, not a substring: "ftk=<code>" must not
+            # authenticate (issue #3 round 4 (ii)5) — the receiver app's
+            # queryParameters are exact too.
             query = raw_path.split("?", 1)[1] if "?" in raw_path else ""
-            authed = bool(link._token) and f"tk={link._token}" in query
+            tk = parse_qs(query).get("tk", [""])[0]
+            authed = bool(link._token) and tk == link._token
             self._http(200, link._load_page(authed),
                        "text/html; charset=utf-8")
         elif method == "GET" and path == "/favicon.ico":
@@ -140,6 +145,13 @@ class _Handler(socketserver.StreamRequestHandler):
         except OSError:
             return
 
+        # Pairing: the first frame must be a hello carrying the current
+        # token (it rides the QR / discovery URL). Anything else is closed
+        # with 4001 — the same rule the UDP channel applies to datagrams.
+        # The socket claims only the PENDING slot until that proof lands:
+        # an unauthed connection must not occupy the one client slot for
+        # the whole 5 s window, and its death is not a disconnect event
+        # (issue #3 round 4 (ii)3, receiver-app parity).
         with link._client_lock:
             if link._client_sock is not None:
                 try:  # one phone at a time
@@ -147,16 +159,25 @@ class _Handler(socketserver.StreamRequestHandler):
                 except OSError:
                     pass
                 return
-            link._client_sock = self.request
-        # Pairing: the first frame must be a hello carrying the current
-        # token (it rides the QR / discovery URL). Anything else is closed
-        # with 4001 — the same rule the UDP channel applies to datagrams.
+            stale = link._pending_sock
+            link._pending_sock = self.request
+        if stale is not None:
+            # An unauthed squatter never proved a pairing code — replace
+            # it so it cannot lock the real phone out of the auth window.
+            try:
+                _send_close(stale, 1008)
+            except OSError:
+                pass
         self.request.settimeout(5)
         try:
             self._await_hello()
         except (OSError, ConnectionError):
-            self._ws_cleanup()
+            self._drop_pending()
             return
+        with link._client_lock:
+            if link._pending_sock is self.request:
+                link._pending_sock = None
+            link._client_sock = self.request
         self.request.settimeout(180)
         link.connected = True
         link.events.put(("connect", None))
@@ -214,10 +235,26 @@ class _Handler(socketserver.StreamRequestHandler):
                 pass
             raise ConnectionError("wrong pairing code")
 
+    def _drop_pending(self):
+        """Quietly forget an unauthed pending socket — it never was a
+        phone, so no disconnect event (issue #3 round 4 (ii)3)."""
+        link = self.server.link
+        with link._client_lock:
+            if link._pending_sock is self.request:
+                link._pending_sock = None
+        try:
+            self.request.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
     def _ws_cleanup(self):
         link = self.server.link
         with link._client_lock:
-            if link._client_sock is self.request:
+            if link._pending_sock is self.request:
+                # Defensive: a pending socket reaching this path never was
+                # a phone — quiet cleanup, no disconnect event.
+                link._pending_sock = None
+            elif link._client_sock is self.request:
                 link._client_sock = None
                 link.connected = False
                 link.events.put(("disconnect", None))
@@ -330,6 +367,7 @@ class PhoneLink:
         self.connected = False
         self._server = None
         self._client_sock = None
+        self._pending_sock = None
         self._client_lock = threading.Lock()
         self._send_lock = threading.Lock()
         self._page = None
@@ -538,13 +576,16 @@ class PhoneLink:
     def _close_client(self):
         with self._client_lock:
             sock, self._client_sock = self._client_sock, None
-        if sock is not None:
+            pending, self._pending_sock = self._pending_sock, None
+        for s in (sock, pending):
+            if s is None:
+                continue
             try:
-                _send_close(sock, 1001)
+                _send_close(s, 1001)
             except OSError:
                 pass
             try:
-                sock.shutdown(socket.SHUT_RDWR)
+                s.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
 
@@ -621,4 +662,9 @@ class PhoneLink:
                 pass
 
     def send_stat(self, enabled):
-        self.send_json({"t": "stat", "enabled": bool(enabled)})
+        # Same wire shape as the receiver app's StatMsg — the x360 flag
+        # tells the page to dim the buttons that become the pad's d-pad.
+        # The portable edition has no X360 output, so it is always False
+        # (issue #3 round 4 (iii)1).
+        self.send_json({"t": "stat", "enabled": bool(enabled),
+                        "x360": False})

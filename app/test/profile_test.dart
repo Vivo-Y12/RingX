@@ -50,6 +50,32 @@ void main() {
     expect(c.neutralOffset, 0.15);
   });
 
+  test('infinite integer fields load with defaults (1e999)', () {
+    // 1e999 -> double infinity; an unguarded toInt() throws
+    // UnsupportedError, which load()'s TypeError catch never covers — the
+    // app would not start (issue #3 round 4 (i)2).
+    final p = Profile.fromJson({
+      'deviceId': 1e999,
+      'tickMs': -1e999,
+      'phonePort': 1e999,
+      'bindings': [
+        {'vk': 1e999, 'act': 'button', 'button': 1e999},
+      ],
+    });
+    expect(p.deviceId, 1);
+    expect(p.tickMs, 10);
+    expect(p.phonePort, 9870);
+    expect(p.bindings.single.vk, 0);
+    expect(p.bindings.single.button, 1);
+    // AxisConfig integer fields follow the same rule.
+    final c = AxisConfig.fromJson({
+      'attackMs': 1e999,
+      'decayMs': -1e999,
+    });
+    expect(c.attackMs, 350);
+    expect(c.decayMs, 180);
+  });
+
   test('valid profiles survive the roundtrip untouched', () {
     final p = Profile.fromJson({
       'name': 'My Rig',

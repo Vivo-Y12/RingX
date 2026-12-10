@@ -293,30 +293,49 @@ class _EditorScreenState extends State<EditorScreen> {
     final action = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: kSurface,
+      // Scrollable like the controller menu: eleven tiles outrun a
+      // landscape phone and the tail (import/send) was unreachable
+      // (issue #3 round 4 (iv)1, (iv)2).
+      isScrollControlled: true,
       builder: (sheet) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Padding(padding: EdgeInsets.all(8)),
-            _sheetTile(sheet, 'rename', Icons.drive_file_rename_outline,
-                'Rename template'),
-            _sheetTile(sheet, 'dup', Icons.copy_all, 'Duplicate template'),
-            _sheetTile(sheet, 'del', Icons.delete_outline, 'Delete template'),
-            _sheetTile(
-                sheet, 'reset', Icons.restart_alt, 'Reset to factory layout'),
-            _sheetTile(sheet, 'newPage', Icons.add_chart, 'Add page'),
-            _sheetTile(sheet, 'renamePage', Icons.edit_note, 'Rename page'),
-            _sheetTile(sheet, 'delPage', Icons.layers_clear, 'Delete page'),
-            _sheetTile(sheet, 'export', Icons.ios_share, 'Export layout'),
-            _sheetTile(sheet, 'import', Icons.download, 'Import layout'),
-            _sheetTile(sheet, 'send', Icons.send_outlined, 'Send to PC'),
-            const Padding(padding: EdgeInsets.all(8)),
-          ],
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Padding(padding: EdgeInsets.all(8)),
+              _sheetTile(sheet, 'new', Icons.add_box_outlined, 'New template'),
+              _sheetTile(sheet, 'rename', Icons.drive_file_rename_outline,
+                  'Rename template'),
+              _sheetTile(sheet, 'dup', Icons.copy_all, 'Duplicate template'),
+              _sheetTile(sheet, 'del', Icons.delete_outline, 'Delete template'),
+              _sheetTile(
+                  sheet, 'reset', Icons.restart_alt, 'Reset to factory layout'),
+              _sheetTile(sheet, 'newPage', Icons.add_chart, 'Add page'),
+              _sheetTile(sheet, 'renamePage', Icons.edit_note, 'Rename page'),
+              _sheetTile(sheet, 'delPage', Icons.layers_clear, 'Delete page'),
+              _sheetTile(sheet, 'export', Icons.ios_share, 'Export layout'),
+              _sheetTile(sheet, 'import', Icons.download, 'Import layout'),
+              _sheetTile(sheet, 'send', Icons.send_outlined, 'Send to PC'),
+              const Padding(padding: EdgeInsets.all(8)),
+            ],
+          ),
         ),
       ),
     );
     if (!mounted) return;
     switch (action) {
+      case 'new':
+        final name = await _askText('Template name', 'My layout');
+        if (name != null && name.trim().isNotEmpty) {
+          final blank = Template(
+              name: _uniqueName(name.trim()),
+              pages: const [TplPage(name: 'Page 1', elements: [])]);
+          final next = [..._list, blank];
+          _tplIdx = next.length - 1;
+          _page = 0;
+          _selIndex = null;
+          await _commitRecorded(list: next);
+        }
       case 'rename':
         final name = await _askText('Template name', _tpl.name);
         if (name != null && name.trim().isNotEmpty) {

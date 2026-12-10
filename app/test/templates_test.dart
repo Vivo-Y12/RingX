@@ -461,5 +461,38 @@ void main() {
           {'kind': 'button', 'x': 0.5, 'y': 0.5, 'label': 42});
       expect(e.label, '');
     });
+
+    test('infinite button numbers read as the default (1e999)', () {
+      // 1e999 -> double infinity; the clamp must reject it before toInt()
+      // or the whole template load dies (issue #3 round 4 (i)3).
+      final e = TplElement.fromJson(
+          {'kind': 'button', 'x': 0.5, 'y': 0.5, 'button': 1e999});
+      expect(e.button, 1);
+    });
+
+    test('buttonSpan covers the whole run a control emits (i)6', () {
+      TplElement el(ElKind k, int b) =>
+          TplElement.fromJson(
+              {'kind': k.name, 'x': 0.5, 'y': 0.5, 'button': b});
+      // PRND / d-pad claim four, paddles / rockers two, single controls one.
+      expect(el(ElKind.prnd, 5).buttonSpan, 4);
+      expect(el(ElKind.dpad, 5).buttonSpan, 4);
+      expect(el(ElKind.shift, 44).buttonSpan, 2);
+      expect(el(ElKind.rocker, 19).buttonSpan, 2);
+      expect(el(ElKind.button, 1).buttonSpan, 1);
+      expect(el(ElKind.toggle, 8).buttonSpan, 1);
+      // The X360 face set ends at 15: the whole run must fit, so a PRND
+      // at 14 (claiming 14..17) is vJoy-only even though its base fits.
+      bool vjoyOnly(ElKind k, int b) =>
+          el(k, b).button + el(k, b).buttonSpan - 1 > 15;
+      expect(vjoyOnly(ElKind.prnd, 14), isTrue);
+      expect(vjoyOnly(ElKind.prnd, 12), isFalse); // 12..15 fits exactly
+      expect(vjoyOnly(ElKind.dpad, 15), isTrue);
+      expect(vjoyOnly(ElKind.dpad, 12), isFalse);
+      expect(vjoyOnly(ElKind.shift, 15), isTrue); // 15..16 straddles
+      expect(vjoyOnly(ElKind.shift, 14), isFalse);
+      expect(vjoyOnly(ElKind.rocker, 15), isTrue);
+      expect(vjoyOnly(ElKind.button, 15), isFalse);
+    });
   });
 }

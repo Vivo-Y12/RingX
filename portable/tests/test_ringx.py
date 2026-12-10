@@ -299,6 +299,19 @@ def test_profile():
           and bad.bindings[0].vk == 0 and bad.bindings[1].vk == 7
           and bad.axes["steer"].curve == "smooth")
 
+    # infinite numbers: int(float('inf')) raises OverflowError — the old
+    # catch never covered it, so a hand-edited 1e999 killed the startup
+    # (issue #3 round 4 (i)5).
+    inf_p = Profile.from_dict({"device_id": 1e999, "tick_ms": -1e999,
+                               "toggle_vk": 1e999,
+                               "phone_port": 1e999,
+                               "bindings": [{"vk": 1e999, "act": "button",
+                                             "button": 1e999}]})
+    check("infinite profile values load with defaults",
+          inf_p.device_id == 1 and inf_p.tick_ms == 20
+          and inf_p.toggle_vk == 0x77 and inf_p.phone_port == 9870
+          and inf_p.bindings[0].vk == 0 and inf_p.bindings[0].button == 1)
+
     with tempfile.TemporaryDirectory() as td:
         path = os.path.join(td, "profile.json")
         store = ProfileStore(path)
@@ -720,6 +733,31 @@ def test_phone_engine():
           eng.steer_out == 0.0 and eng.throttle_out == 0.0
           and eng.brake_out == 0.0)
 
+    # an infinite button number must not crash the event loop —
+    # int(float('inf')) raises OverflowError, which the old catch never
+    # covered (issue #3 round 4 (i)4).
+    eng.on_phone_event("state", {"s": 0, "th": 0, "br": 0,
+                                 "bt": [1e999, 4, float("inf")]})
+    eng.tick(20)
+    check("infinite button values skipped, not crashed",
+          (True, 1, 4) in vjoy.btn_writes
+          and (True, 1, 1) not in vjoy.btn_writes)
+
+    # phone steering is shaped exactly once: with steer_limit 0.6 a full
+    # right lock reads ~0.6 out, not ~0.39 (shape applied twice would
+    # square the limit, issue #3 round 4 (ii)1).
+    from ringx_app.shaper import AxisConfig
+    old_axes_cfg = eng.profile.axes["steer"]
+    p_lim = Profile.from_dict(eng.profile.to_dict())
+    p_lim.axes["steer"] = AxisConfig(steer_limit=0.6)
+    eng.profile = p_lim
+    eng.on_phone_event("state", {"s": 1.0, "th": 0, "br": 0, "bt": []})
+    eng.tick(20)
+    check("phone steer shaped once (steer_limit not squared)",
+          abs(eng.steer_out - 0.6) < 0.01)
+    p_lim.axes["steer"] = old_axes_cfg  # back to defaults for what follows
+    eng.profile = p_lim
+
     # per-source buttons: a phone release must not cancel the keyboard's
     # press on the same button (issue #3 round 3 (ii)3). Button 7 is
     # unused so far, so tuple history needs no clearing.
@@ -1124,7 +1162,8 @@ def test_wsserver():
     opcode, payload = cli.recv_frame()
     import json as _j
     check("stat push reaches phone", opcode == 1
-          and _j.loads(payload.decode()) == {"t": "stat", "enabled": True})
+          and _j.loads(payload.decode())
+          == {"t": "stat", "enabled": True, "x360": False})
 
     # second client while one is connected: politely rejected (1008)
     cli2 = WsClient(port)
@@ -1160,6 +1199,60 @@ def test_wsserver():
           opcode_bad == 0x8
           and struct.unpack(">H", payload_bad[:2])[0] == 4001)
     bad.close()
+
+    # an unauthed squatter cannot block the real phone: it only holds the
+    # PENDING slot, the next pairing replaces it, and its death is not a
+    # disconnect event (issue #3 round 4 (ii)3).
+    _t.sleep(0.1)
+    while not link.events.empty():
+        link.events.get_nowait()
+    squatter = WsClient(port)
+    squatter.handshake()
+    _t.sleep(0.05)  # squat: hello never arrives
+    check("squatter does not occupy the client slot",
+          link._client_sock is None and not link.connected)
+    real = WsClient(port)
+    head_real = real.handshake()
+    real.send_text(_j.dumps({"t": "hello", "name": "Real Phone",
+                             "tk": link._token}))
+    _t.sleep(0.05)
+    check("real phone pairs through the squatter",
+          link.connected and link._client_sock is not None)
+    opcode_sq, payload_sq = squatter.recv_frame()
+    check("squatter replaced with 1008",
+          opcode_sq == 0x8
+          and struct.unpack(">H", payload_sq[:2])[0] == 1008)
+    # the squatter's death must be quiet: no disconnect event for a
+    # socket that never was a phone.
+    squatter.close()
+    _t.sleep(0.1)
+    kinds_sq = []
+    while not link.events.empty():
+        kinds_sq.append(link.events.get_nowait())
+    check("squatter's death is not a disconnect event",
+          ("disconnect", None) not in kinds_sq and link.connected)
+    real.close()
+    _t.sleep(0.1)
+    kinds_real = []
+    while not link.events.empty():
+        kinds_real.append(link.events.get_nowait())
+    check("real phone's close is the only disconnect",
+          ("disconnect", None) in kinds_real and not link.connected)
+
+    # the served page authenticates only the exact tk parameter —
+    # "ftk=<code>" is not a match (issue #3 round 4 (ii)5)
+    tk_page = WsClient(port)
+    page = tk_page.http(f"/?ftk={link._token}")
+    check("substring tk does not leak the token",
+          page.startswith(b"HTTP/1.1 200")
+          and link._token.encode() not in page)
+    tk_page.close()
+    tk_page = WsClient(port)
+    page = tk_page.http(f"/?x=1&tk={link._token}")
+    check("exact tk parameter still authenticates",
+          page.startswith(b"HTTP/1.1 200")
+          and link._token.encode() in page)
+    tk_page.close()
 
     # restart on the same object works (stop -> start)
     link.stop()
@@ -1249,6 +1342,10 @@ def test_phone_html():
     check("pairing token placeholder", "__RINGX_TOKEN__" in html)
     check("hello frame sent on open", '"hello"' in html
           and '"Browser phone"' in html)
+    # the page must follow the stat frame's x360 flag and dim the buttons
+    # that become the pad's d-pad (issue #3 round 4 (iii)1)
+    check("x360 dim on the browser page", "setX360" in html
+          and ".btn.dim" in html and 'd.t === "stat"' in html)
     # the APK asset and the portable page must stay byte-identical
     twin = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                         "..", "..", "app", "assets", "phone.html")
@@ -1369,7 +1466,7 @@ while time.time() < deadline and (stat is None or net is None):
         elif msg.get("t") == "stat":
             stat = msg
 assert net and net.get("t") == "net" and net.get("udp") == link.udp_port, net
-assert stat == {{"t": "stat", "enabled": False}}, stat
+assert stat == {{"t": "stat", "enabled": False, "x360": False}}, stat
 
 # enable mapping from the "phone" and drive it like the real page does:
 # a state message every ~50 ms keeps the link fresh

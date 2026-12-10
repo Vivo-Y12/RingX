@@ -146,6 +146,17 @@ class TplElement {
   /// survives saves and template sync as-is.
   final String skin;
 
+  /// How many vJoy buttons this element emits, counting up from [button]
+  /// (multi-button controls claim a contiguous run). The X360 face set
+  /// carries numbers 1..15 only, so a control whose run reaches past 15 is
+  /// dead in that mode even when its base number still fits — the dimming
+  /// logic needs the whole run, not the base (issue #3 round 4 (i)6).
+  int get buttonSpan => switch (kind) {
+        ElKind.prnd || ElKind.dpad => 4,
+        ElKind.shift || ElKind.rocker => 2,
+        _ => 1,
+      };
+
   TplElement copyWith({
     double? x,
     double? y,
@@ -595,7 +606,10 @@ class Template {
 }
 
 int _clampInt(dynamic v, int min, int max, int fallback) {
-  final i = v is num ? v.toInt() : fallback;
+  // isFinite: 1e999 -> double infinity, and toInt() throws on that — the
+  // load would die on a hand-edited button number (issue #3 round 4 (i)3).
+  if (v is! num || !v.isFinite) return fallback;
+  final i = v.toInt();
   return i < min ? min : (i > max ? max : i);
 }
 

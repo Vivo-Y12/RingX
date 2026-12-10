@@ -153,6 +153,42 @@ void main() {
       await link.stop();
     });
 
+    test('an unauthed connection cannot block or unblock the real phone',
+        () async {
+      // A stray socket that connects and never proves the pairing code
+      // must not own the client slot: the real phone pairs straight
+      // through the window, and the squatter's death is not a disconnect
+      // event (issue #3 round 4 (ii)3).
+      final link = PhoneLink();
+      final (ok, _) = await link.start(19874);
+      expect(ok, isTrue);
+
+      final connects = <bool>[];
+      final csub = link.clientChanges.listen(connects.add);
+
+      final squatter =
+          await WebSocket.connect('ws://127.0.0.1:${link.port}/ws');
+      final squatterClosed = Completer<void>();
+      squatter.listen((_) {}, onDone: () => squatterClosed.complete());
+      await _ms(200); // squat: no hello, nothing
+
+      // The real phone pairs while the squatter is still pending.
+      final phone = await _pair(link);
+      expect(link.connected, isTrue);
+      expect(connects, [true]);
+
+      // The squatter was replaced (closed), without a disconnect event.
+      await squatterClosed.future.timeout(const Duration(seconds: 5));
+      expect(connects, [true]);
+
+      await phone.close();
+      await _ms(200);
+      expect(connects, [true, false]);
+
+      await csub.cancel();
+      await link.stop();
+    });
+
     test('stop closes an active phone cleanly', () async {
       final link = PhoneLink();
       final (ok, _) = await link.start(19871);

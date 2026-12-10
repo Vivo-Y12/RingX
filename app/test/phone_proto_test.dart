@@ -72,6 +72,20 @@ void main() {
           PhoneMsg
               .tryDecode('{"t":"net","udp":1234,"tk":"${'x' * 65}"}'),
           isNull);
+      // 1e999 parses to double infinity; toInt() throws on that, so the
+      // guard must reject it before conversion (issue #3 round 4 (i)1).
+      expect(
+          PhoneMsg.tryDecode('{"t":"net","udp":1e999,"tk":"x"}'), isNull);
+    });
+
+    test('infinite button values are skipped, not thrown (1e999)', () {
+      // bt:[1e999] decodes to [double.infinity] — a bare toInt() in the
+      // filter would throw UnsupportedError straight out of tryDecode
+      // (issue #3 round 4 (i)1).
+      final msg = PhoneMsg.tryDecode(
+          '{"t":"state","s":0,"th":0,"br":0,"bt":[1e999,5,-1e999]}');
+      expect(msg, isA<PhoneStateMsg>());
+      expect((msg! as PhoneStateMsg).buttons, {5});
     });
 
     test('state frames may carry the UDP session token', () {

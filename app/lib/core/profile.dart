@@ -249,6 +249,10 @@ class ProfileStore {
 }
 
 int _clampInt(dynamic v, int min, int max, int fallback) {
-  final i = v is num ? v.toInt() : fallback;
+  // isFinite: 1e999 parses to double infinity, whose toInt() throws
+  // UnsupportedError — outside the TypeError catch in load(), it would
+  // stop the app cold (issue #3 round 4 (i)2).
+  if (v is! num || !v.isFinite) return fallback;
+  final i = v.toInt();
   return i < min ? min : (i > max ? max : i);
 }

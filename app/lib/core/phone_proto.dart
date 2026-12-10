@@ -109,10 +109,17 @@ final class PhoneStateMsg extends PhoneMsg {
 
   static PhoneStateMsg fromJson(Map<String, dynamic> json) {
     final raw = json['bt'];
+    // isFinite: jsonDecode reads 1e999 as double infinity, whose toInt()
+    // throws UnsupportedError — a value the TypeError/RangeError catches in
+    // tryDecode never cover (issue #3 round 4 (i)1).
     final buttons = <int>{
       if (raw is List)
         for (final b in raw)
-          if (b is num && b.toInt() >= 1 && b.toInt() <= 128) b.toInt(),
+          if (b is num &&
+              b.isFinite &&
+              b.toInt() >= 1 &&
+              b.toInt() <= 128)
+            b.toInt(),
     };
     final tk = json['tk'];
     final rawAx = json['ax'];
@@ -252,10 +259,12 @@ final class NetMsg extends PhoneMsg {
   static NetMsg? fromJson(Map<String, dynamic> json) {
     final port = json['udp'];
     final tk = json['tk'];
-    if (port is! num || port.toInt() < 1 || port.toInt() > 65535) {
-      return null;
-    }
+    // isFinite first: an infinite udp value would throw out of toInt()
+    // before the range check could reject it (issue #3 round 4 (i)1).
+    if (port is! num || !port.isFinite) return null;
+    final p = port.toInt();
+    if (p < 1 || p > 65535) return null;
     if (tk is! String || tk.isEmpty || tk.length > 64) return null;
-    return NetMsg(udpPort: port.toInt(), token: tk);
+    return NetMsg(udpPort: p, token: tk);
   }
 }

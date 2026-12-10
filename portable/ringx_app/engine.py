@@ -259,7 +259,10 @@ class Engine:
             for b in msg["bt"]:
                 try:
                     n = int(b)
-                except (TypeError, ValueError):
+                # OverflowError: int(float('inf')) — json.loads accepts the
+                # 1e999 literal, and it must not kill the event loop
+                # (issue #3 round 4 (i)4).
+                except (TypeError, ValueError, OverflowError):
                     continue
                 # vJoy's full button space; same 1..128 rule as the receiver
                 # app, so the Truck layout's HORN (33) / LIGHT (34) and every
@@ -330,9 +333,11 @@ class Engine:
     def tick(self, dt_ms):
         phone_live = self.enabled and self._phone_fresh()
         if phone_live:
-            # Phone steering is already analog: apply the curve directly.
-            self._shapers["steer"].value = AxisShaper.shape(
-                self._phone["steer"], self.profile.axes["steer"])
+            # Raw phone values — steer_out shapes each axis exactly once
+            # (matching throttle/brake here and the receiver app's tick).
+            # Storing an already-shaped steer doubled the curve, squared
+            # steer_limit and doubled neutral_offset (issue #3 round 4 (ii)1).
+            self._shapers["steer"].value = self._phone["steer"]
             self._shapers["throttle"].value = self._phone["throttle"]
             self._shapers["brake"].value = self._phone["brake"]
         elif self.enabled:

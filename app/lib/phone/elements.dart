@@ -1434,7 +1434,14 @@ class _SliderWidgetState extends State<SliderWidget> {
   void _setFrom(Offset p) {
     final size = context.size;
     if (size == null || size.width <= 0) return;
-    widget.onValue((p.dx / size.width).clamp(0.0, 1.0));
+    // Map across the PAINTED track, not the widget body: the track is
+    // inset by 0.30 * height on both sides (_SliderPainter), so mapping
+    // the full width left dead travel at each end of the fader
+    // (issue #3 round 4 (ii)7).
+    final inset = size.height * 0.30;
+    final usable = size.width - inset * 2;
+    if (usable <= 0) return;
+    widget.onValue(((p.dx - inset) / usable).clamp(0.0, 1.0));
   }
 }
 

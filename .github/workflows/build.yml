@@ -21,7 +21,10 @@ env:
 
 jobs:
   tests:
-    name: Portable test suite (119 checks)
+    # Count-free on purpose: the check total grows with every round of
+    # fixes — a hard-coded count here went stale twice already (issue #3
+    # round 4 (i)7).
+    name: Portable test suite
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -96,7 +99,7 @@ jobs:
           Get-Item "app\build\windows\x64\runner\Release\ViGEmClient.dll" | `
             Select-Object Name, Length
 
-      - name: Build RingX-Setup-0.5.2.exe (Inno Setup 6, preinstalled on the runner)
+      - name: Build RingX-Setup-0.5.3.exe (Inno Setup 6, preinstalled on the runner)
         working-directory: .
         run: iscc installer\RingX.iss
 
@@ -104,7 +107,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: RingX-setup-windows
-          path: dist\RingX-Setup-0.5.2.exe
+          path: dist\RingX-Setup-0.5.3.exe
           if-no-files-found: error
 
   android-apk:
