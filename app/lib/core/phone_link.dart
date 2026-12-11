@@ -1,9 +1,7 @@
 /// Phone link server (PC side): WebSocket receiver via `dart:io`.
 ///
-/// One phone at a time, same wire protocol as the portable edition's
-/// `wsserver.py` (which this replaces for the Flutter build). Also serves
-/// the touch-controller web page on `http://<ip>:<port>/` as a fallback
-/// for phones without the APK.
+/// One phone at a time. Also serves the touch-controller web page on
+/// `http://<ip>:<port>/` as a fallback for phones without the APK.
 library;
 
 import 'dart:async';

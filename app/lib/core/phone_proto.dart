@@ -1,8 +1,7 @@
 /// Wire protocol between the RingX phone controller and the PC receiver.
 ///
 /// One JSON text frame per message. Both sides ignore unknown `t` types and
-/// junk frames, so old and new builds interoperate — and the portable
-/// Python edition speaks the same core subset (state / toggle / stat).
+/// junk frames, so old and new builds interoperate.
 library;
 
 import 'dart:convert';

@@ -4,9 +4,7 @@
 
 One Flutter project, two faces from the same codebase: on Windows it boots
 as the receiver (dashboard, templates, mappings, settings, phone link), on
-Android as the phone controller (connect, drive, layout editor). It pairs
-with the [Python portable edition](../portable/) over the same wire
-protocol.
+Android as the phone controller (connect, drive, layout editor).
 
 ## Features
 
@@ -86,8 +84,7 @@ iscc ..\installer\RingX.iss     # optional: RingX-Setup-0.5.3.exe in ..\dist
 Android APK: `python tool\make_icon.py --android` then
 `flutter build apk --release`.
 
-Unit tests: `flutter test` — pure logic, runs on any host. The portable
-Python edition has its own suite: `python ..\portable\tests\test_ringx.py`.
+Unit tests: `flutter test` — pure logic, runs on any host.
 
 ## Usage
 

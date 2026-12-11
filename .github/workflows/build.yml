@@ -20,18 +20,6 @@ env:
   VIGEMCLIENT_COMMIT: b66d02d57e32cc8595369c53418b843e958649b4
 
 jobs:
-  tests:
-    # Count-free on purpose: the check total grows with every round of
-    # fixes — a hard-coded count here went stale twice already (issue #3
-    # round 4 (i)7).
-    name: Portable test suite
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Run the ringx portable test suite
-        run: python3 portable/tests/test_ringx.py
-
   windows-setup:
     name: Windows installer (RingX-Setup)
     runs-on: windows-latest

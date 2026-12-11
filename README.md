@@ -12,16 +12,15 @@ see real analog hardware.
 > concept (same category as reWASD or AntiMicroX). It contains no code, assets
 > or data from any other product and is not affiliated with any.
 
-RingX ships as **two complete editions + a native phone app** — same engine
-behavior across all of them:
+RingX ships as **a Windows receiver app + a native phone app** — one Flutter
+project, two faces, same engine behavior:
 
 | Piece | Folder | Runtime needs | Best for |
 |---|---|---|---|
 | **Receiver app** (Flutter) | `app/` (Windows build) | Nothing to install (single `ringx.exe`) | Everyday use — QR pairing, templates, calibration UI |
 | **Controller APK** (Flutter) | `app/` (Android build) | Android 7+ phone | The native phone controller: QR scan, drag-drop layouts, tilt steering |
-| **Portable** (Python) | `portable/` | Python 3.11+ (stdlib only, no pip) | Old laptops, easy tweaking |
 
-The phone app pairs with any edition — receiver or portable — by **scanning
+The phone app pairs with the receiver by **scanning
 the QR code** on the PC (or "Find PC" UDP discovery on the LAN, or typing
 the address plus its pairing code), then
 drives it over a **fast local UDP input channel** (fire-and-forget state
@@ -59,7 +58,7 @@ Artifacts expire after 90 days — just re-run the workflow to refresh them.
 
 ## Pairing a phone (60 seconds)
 
-1. Start RingX on the PC (receiver or portable edition).
+1. Start RingX on the PC (the receiver app).
 2. **Dashboard → Phone Controller** shows a big QR with
    `ws://<pc-ip>:<port>/?tk=…` plus the **pairing code** under it.
 3. On the phone: install the APK → **Scan the PC QR code** → connected.
@@ -134,8 +133,8 @@ on the dashboard.
 
 > The 11.5 MB driver installer and the vJoy SDK DLL are **not stored in git**.
 > CI downloads the official vJoy 2.1.9.1 release (pinned URL, SHA-256-verified)
-> and bundles it into the installer. The portable edition finds the DLL
-> automatically in the installed vJoy directory, so a repo clone works too.
+> and bundles it into the installer. The receiver finds the DLL automatically
+> in the installed vJoy directory, so a repo clone works too.
 
 ## Receiver app — build & run
 
@@ -167,19 +166,6 @@ the release APK is debug-signed — fine for sideloading. CI signs with the
 release keystore from the GitHub Secrets when they are set (see the note
 above); otherwise it falls back to a throwaway key and APK updates need a
 one-time uninstall.
-
-## Portable edition — run
-
-1. Install Python 3.11+ 64-bit ("Add python.exe to PATH" ticked).
-2. Install the vJoy driver if you do not have it yet (reboot once).
-3. Double-click `ringx.pyw` (or `ringx.bat`).
-
-The dashboard should say **"vJoy device 1 acquired"** and **"keyboard hook
-active"**. To connect your phone: enable the phone controller in the
-Settings tab, scan the QR code, drive.
-
-Self-check: `python tests\test_ringx.py` — 135 checks, runs on any OS with
-plain Python 3. The app's Dart tests run with `cd app && flutter test`.
 
 ## Features
 
@@ -235,10 +221,11 @@ plain Python 3. The app's Dart tests run with `cd app && flutter test`.
   invert, haptic lock ticks, output smoothing; per-pedal sensitivity, travel
   start and hold; tilt range/sensitivity/smoothing/invert. Every setting
   applies to the live input pipeline and persists.
-- **Phone works with every edition** — same wire protocol
+- **Phone works with both front ends** — the APK and the browser page share
+  one wire protocol
   (`state` / `toggle` / `stat` / `hello` / `net` / template sync), same 0.5 s
-  staleness rule; APKs use the UDP fast channel when the receiver offers it
-  and the WebSocket otherwise, so the browser page keeps working too.
+  staleness rule; the APK uses the UDP fast channel when the receiver offers
+  it and the WebSocket otherwise, so the browser page keeps working too.
 - **Per-axis tuning** — attack time, decay time (auto-center), response curve
   (linear / smooth / aggressive), anti-deadzone floor, steering limit and
   neutral calibration offset.
@@ -265,12 +252,8 @@ RingX/
 │   ├── windows/         Windows runner (keyboard hook in C++)
 │   ├── tool/            make_icon.py — .ico + Android launcher icons
 │   └── test/            unit tests (protocol, templates, QR, shaper)
-├── portable/            Python portable edition (stdlib only)
-│   ├── ringx_app/       engine, shaper, hook, ws server + discovery,
-│   │                    QR pairing code, phone.html
-│   └── tests/           135-check self-test suite
 ├── installer/           RingX.iss — Inno Setup installer script
-└── .github/workflows/   CI: tests + Windows installer + Android APK
+└── .github/workflows/   CI: analyze + tests + Windows installer + Android APK
 ```
 
 ## License
