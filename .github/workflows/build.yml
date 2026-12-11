@@ -29,6 +29,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Provide unzip (dropped from the Dec-2026 Windows image)
+        # Image 20261207 no longer ships unzip with Git
+        # (actions/runner-images#15504), and subosito/flutter-action needs
+        # it to extract the SDK zip.
+        shell: pwsh
+        run: choco install -y --no-progress unzip
+
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
